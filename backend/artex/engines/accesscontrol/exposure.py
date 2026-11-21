@@ -28,15 +28,20 @@ def build_path(r: RouteModel) -> ExposurePath:
         present=authz_present, file=r.file, line=r.handler_line))
 
     nodes.append(PathNode("controller", r.handler_name, present=True, file=r.file, line=r.handler_line))
-    nodes.append(PathNode("service", "handler logic", present=True))
+    # service node is inferred: ARTEX did not resolve the concrete service call.
+    nodes.append(PathNode("service", "handler logic", present=True, evidenced=False))
+    # db node is evidenced only when a fetch/query was actually observed in source.
     nodes.append(PathNode(
         "db_query",
-        "fetch-by-id" if r.fetches_by_id else "query",
-        present=True, file=r.file, line=r.handler_line))
+        "fetch-by-id" if r.fetches_by_id else "query (inferred)",
+        present=True, file=r.file if r.fetches_by_id else None,
+        line=r.handler_line if r.fetches_by_id else None,
+        evidenced=r.fetches_by_id))
+    # data node is evidenced only when an explicit response_model was declared.
     nodes.append(PathNode(
         "data",
-        (r.response_model or "unshaped record"),
-        present=True))
+        (r.response_model or "unshaped record (inferred)"),
+        present=True, evidenced=r.response_model is not None))
 
     # Break point = first control node that is missing/ineffective.
     break_point = None

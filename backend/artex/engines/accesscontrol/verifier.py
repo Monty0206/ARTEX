@@ -12,9 +12,11 @@ resource, operator grant + fresh confirmation). This verifier never bypasses it.
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import Callable, Protocol
 
+from ...authorization import Action, AuthorizationRecord, ScopeEntry, authorize
 from ...evidence.redaction import capture_and_redact
 
 
@@ -22,7 +24,16 @@ from ...evidence.redaction import capture_and_redact
 class Persona:
     name: str                      # anonymous | user_a | user_b | admin | owner
     token: str | None = None       # bearer token (None = unauthenticated)
+    token_env: str | None = None   # NAME of env var holding the token (preferred for live)
     role: str = "user"
+
+    @property
+    def resolved_token(self) -> str | None:
+        if self.token is not None:
+            return self.token
+        if self.token_env:
+            return os.environ.get(self.token_env)
+        return None
 
 
 class HttpBackend(Protocol):
@@ -53,14 +64,19 @@ class VerificationResult:
     unauthorized_access: bool
     evidence: dict = field(default_factory=dict)     # redacted request/response
     note: str = ""
+    error: bool = False                              # True => runtime test inconclusive
+
+    @property
+    def reachable(self) -> bool:
+        return not self.error and isinstance(self.status, int) and self.status > 0
 
 
 def _record(backend: HttpBackend, scenario: str, persona: Persona, method: str, url: str,
             *, unauthorized_when, note: str = "") -> VerificationResult:
-    status, headers, body = backend.request(method, url, persona.token)
+    status, headers, body = backend.request(method, url, persona.resolved_token)
     evidence = capture_and_redact(
         {"method": method, "url": url,
-         "headers": {"Authorization": f"Bearer {persona.token}"} if persona.token else {}},
+         "headers": {"Authorization": f"Bearer {persona.resolved_token}"} if persona.resolved_token else {}},
         {"status": status, "headers": headers, "body": body},
     )
     return VerificationResult(
@@ -96,13 +112,13 @@ class AccessControlVerifier:
 
     def excessive_exposure(self, method: str, url: str, persona: Persona,
                            sensitive_fields: list[str]) -> VerificationResult:
-        status, headers, body = self.backend.request(method, url, persona.token)
+        status, headers, body = self.backend.request(method, url, persona.resolved_token)
         leaked = []
         if isinstance(body, dict):
             leaked = [f for f in sensitive_fields if f in body]
         ev = capture_and_redact(
             {"method": method, "url": url,
-             "headers": {"Authorization": f"Bearer {persona.token}"} if persona.token else {}},
+             "headers": {"Authorization": f"Bearer {persona.resolved_token}"} if persona.resolved_token else {}},
             {"status": status, "headers": headers, "body": body})
         return VerificationResult(
             "excessive_exposure", persona.name, method, url, status,
@@ -115,6 +131,56 @@ class AccessControlVerifier:
                     unauthorized_when=lambda s, b: False,
                     note="control: authorized access should succeed (2xx)")
         return r
+
+
+class ScopeRefused(RuntimeError):
+    """Raised when a live request is refused by the deterministic gate before any
+    network call is made."""
+
+
+class LiveHttpBackend:
+    """Gate-guarded live HTTP backend for runtime verification against a real,
+    explicitly authorized target.
+
+    Before every request it runs the deterministic authorization gate on a
+    NON-MUTATING read action (`intensity="validated"`), so the target host must be
+    in the active assessment's scope, the authorization must be active/unexpired,
+    and the intensity must be granted. If the gate denies, NO network call is
+    made (ScopeRefused). Read-only by default; controlled writes continue through
+    the Phase 5 ControlledWriteService, never through this backend. Credentials
+    are resolved by env-var reference and never stored in reports (redaction also
+    strips them). The transport is injectable so tests make no external calls.
+    """
+
+    def __init__(self, auth: AuthorizationRecord | None, scope: list[ScopeEntry],
+                 *, transport: Callable[[str, str, dict], tuple[int, dict, object]] | None = None,
+                 now=None):
+        self.auth = auth
+        self.scope = scope
+        self._transport = transport or self._httpx_transport
+        self._now = now
+        self.calls: list[tuple[str, str]] = []
+
+    def request(self, method, url, token):
+        # Read-only gate check: non-mutating validated action against the URL.
+        action = Action(description="ac runtime read-validation", target=url,
+                        intensity="validated", mutating=False)
+        decision = authorize(action, self.auth, self.scope, now=self._now)
+        if not decision.allowed:
+            raise ScopeRefused(decision.reason)
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        self.calls.append((method, url))
+        return self._transport(method, url, headers)
+
+    @staticmethod
+    def _httpx_transport(method, url, headers):
+        import httpx  # imported lazily; only used against a real authorized target
+
+        with httpx.Client(timeout=15, follow_redirects=False) as c:
+            r = c.request(method, url, headers=headers)
+            ctype = r.headers.get("content-type", "")
+            body = r.json() if "application/json" in ctype else r.text
+            return r.status_code, dict(r.headers), body
 
 
 class HttpWriteExecutor:
@@ -132,11 +198,11 @@ class HttpWriteExecutor:
 
     def perform(self, action, test_resource) -> dict:
         status, headers, body = self.backend.request(self.method, test_resource.identifier,
-                                                      self.persona.token)
+                                                      self.persona.resolved_token)
         return {
             "request": {"method": self.method, "url": test_resource.identifier,
-                        "headers": {"Authorization": f"Bearer {self.persona.token}"}
-                        if self.persona.token else {},
+                        "headers": {"Authorization": f"Bearer {self.persona.resolved_token}"}
+                        if self.persona.resolved_token else {},
                         "persona": self.persona.name},
             "response": {"status": status, "headers": headers, "body": body},
             "before": {}, "after": {"status": status},

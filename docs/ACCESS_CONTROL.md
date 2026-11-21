@@ -38,13 +38,28 @@ admin), **BOLA/IDOR** (object by id without ownership), **mass assignment**,
 undocumented is never, by itself, a finding*. Protected endpoints are reported
 as `ac_class="protected"`.
 
-### Classification (never conflated)
+### Classification — six honest classes (never conflated)
+A single function, `report.classify(source_class, runtime_evidence)`, is the sole
+source of truth; finding badges **and** summary counts both use it, so they
+always agree.
+
 | Class | Meaning |
 |-------|---------|
 | `source_weakness` | Confirmed missing/ineffective control in code |
-| `runtime_confirmed` | A controlled test persona actually obtained unauthorized access |
 | `potential` | Plausible exposure requiring runtime validation (carries an inference note) |
+| `runtime_reachable` | Runtime-tested and reachable, but access was correctly controlled (not unauthorized) |
+| `runtime_unauthorized_confirmed` | A **correlated** runtime request actually obtained unauthorized access |
 | `protected` | Effective controls present |
+| `inconclusive` | Runtime test ran but could not determine the outcome (error/ambiguous) |
+
+**Correlation requirement.** A runtime result only affects a finding when its
+endpoint **and** HTTP method match that finding (recorded as `matched`), and a
+finding is upgraded to `runtime_unauthorized_confirmed` only when a *matched*
+request obtained unauthorized access. A mismatched result is still stored but is
+labelled and never confirms the finding. `verify_finding()` builds the request
+from the finding itself, so the endpoint/method match by construction; every
+runtime evidence row carries `validation_run_id`, `finding_id`, `assessment_id`,
+`finding_endpoint`, `method`, `matched`, and `confirms_finding`.
 
 ## 3. Exposure path (`exposure.py`)
 Reconstructs: public entry → route → auth middleware → authz check → controller →
@@ -95,13 +110,33 @@ validated (`extra="forbid"`; `source_root` must be a directory).
 - Operator authentication, controlled-write restrictions, evidence redaction,
   audit logging and production-read-only protections are unchanged.
 
+## Live-target readiness (`LiveHttpBackend`)
+
+For verification against a real, explicitly authorized target, `LiveHttpBackend`
+is a drop-in `HttpBackend` that is **gate-guarded**:
+
+- Before every request it runs the deterministic gate on a **non-mutating**
+  `validated` read action, so the target host must be in the active assessment's
+  **scope**, the authorization must be **active/unexpired**, and the intensity
+  must be **granted**. If the gate denies, a `ScopeRefused` is raised and **no
+  network call is made** (verified by tests with a fake transport).
+- Personas are explicit; **credentials are resolved by env-var reference**
+  (`Persona.token_env`) and never stored in reports (redaction also strips them).
+- Read-only by default; **controlled writes still go through the Phase 5
+  `ControlledWriteService`** (via `HttpWriteExecutor`) — this backend never writes.
+- The transport is injectable, so no external calls are made in tests.
+
+This reuses the **existing** gate (the non-mutating path) and adds a scope guard
+for reads — it does **not** change the gate or add permissions; it only further
+restricts. No external target is contacted as part of the test suite.
+
 ## Known limitations
 - The static analyzer covers Python/FastAPI/Flask patterns via `ast`; other
   frameworks (Express/Django/Spring) are future analyzers. BOLA/mass-assignment/
   excessive-exposure are deterministic **heuristics** → classed `potential` until
   runtime-confirmed.
-- Live runtime verification needs an authorized HTTP endpoint + configured
-  personas; the engine/service support it, but a turnkey REST driver for live
-  targets is not yet exposed (tests use the synthetic backend).
+- `LiveHttpBackend` is ready and unit-tested with a fake transport; running it
+  against an actual external target requires separate approval + configuration
+  (personas, credentials, scope) and is out of scope for the test suite.
 - "Generate the fix" currently produces precise remediation guidance + a
-  regression-test scaffold, not an automated source patch.
+  **valid** regression-test scaffold, not an automated source patch.

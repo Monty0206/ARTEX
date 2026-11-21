@@ -70,10 +70,17 @@ Legend: ✅ done · 🟡 scaffolded (interface + partial impl) · ⬜ not starte
 - ✅ 7-point "how access occurs" explanation (inference vs verified)
 - ✅ Company demonstration report: JSON + sanitized self-contained HTML (before/after, integrity hashes)
 - ✅ Operator-gated API (analyze / report / report.html); audited; inputs validated
-- ✅ 13 tests (file:line, exposure paths, personas, redaction, confidence upgrade, before/after,
-  gate-preserved writes, report + API) — all **129 tests pass**. See `docs/ACCESS_CONTROL.md`.
-- 🟡 Live runtime-verification REST driver for real targets (engine/service ready; synthetic in tests)
-- ⬜ More framework analyzers (Express/Django/Spring); automated source-patch generation; Next.js UI
+- ✅ Six-class taxonomy (source_weakness/potential/runtime_reachable/runtime_unauthorized_confirmed/
+  protected/inconclusive) — single `classify()`; badges and summary counts always agree
+- ✅ Runtime↔finding correlation (endpoint+method `matched`); only matched+unauthorized confirms;
+  `verify_finding()` builds the request from the finding; evidence carries run/finding/assessment ids
+- ✅ Exposure-path nodes labelled evidenced vs **inferred**; valid Python regression scaffolds
+- ✅ `LiveHttpBackend` — gate-guarded live-target backend (scope+intensity+expiry checked before any
+  call; env-ref credentials; injectable transport; writes still via Phase 5). No external calls in tests.
+- ✅ 26 tests (static file:line, exposure paths, personas, redaction, taxonomy, correlation/mismatch,
+  before/after via verify_finding, live-backend guard, report + API) — all **142 tests pass**
+- ⬜ More framework analyzers (Express/Django/Spring); automated source-patch generation; Next.js UI;
+  live run against an actual external target (requires separate approval + configuration)
 
 ## ASRI AI Orchestration (implemented in Phase 1)
 - ✅ Provider interface + Offline/Claude/Modal/OpenAI-compatible providers

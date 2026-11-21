@@ -11,6 +11,9 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import re
+import uuid
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -31,6 +34,23 @@ _CLASS_TO_CONFIDENCE = {
 
 def _sha(data) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def endpoint_matches(template: str, url: str) -> bool:
+    """True if a request URL's path matches an endpoint template (/a/{id}/b)."""
+    path = urlsplit(url).path or url
+    pattern = "^" + re.sub(r"\{[^/}]+\}|<[^/>]+>", r"[^/]+", re.escape(template)
+                           .replace(r"\{", "{").replace(r"\}", "}").replace(r"\<", "<").replace(r"\>", ">")) + "/?$"
+    return re.match(pattern, path) is not None
+
+
+def _finding_method(f) -> str | None:
+    m = re.search(r"\]\s*([A-Z]+)\s", f.title or "")
+    return m.group(1) if m else None
+
+
+def _params(template: str) -> list[str]:
+    return [a or b for a, b in re.findall(r"\{(\w+)\}|<(?:\w+:)?(\w+)>", template)]
 
 
 def explain(acf: ACFinding) -> dict:
@@ -126,21 +146,80 @@ class AccessControlEngine:
     # ---- runtime verification (read-only) ----------------------------------
 
     def attach_runtime_evidence(self, session: Session, finding_id: str, result,
-                                *, provenance: dict | None = None) -> None:
-        """Attach sanitized runtime evidence; upgrade confidence if unauthorized
-        access was reproduced."""
+                                *, validation_run_id: str | None = None,
+                                provenance: dict | None = None) -> str | None:
+        """Attach sanitized runtime evidence, correlated to the finding.
+
+        The evidence records whether the runtime request's endpoint+method match
+        the finding (`matched`). A finding is only upgraded to runtime-confirmed
+        when a MATCHED request actually obtained unauthorized access — a mismatched
+        or non-unauthorized request is recorded but never confirms the finding.
+        Returns the validation_run_id.
+        """
         f = session.get(Finding, finding_id)
         if f is None:
-            return
+            return None
+        run_id = validation_run_id or uuid.uuid4().hex
+        f_method = _finding_method(f)
+        matched = (endpoint_matches(f.scope_ref, result.url)
+                   and (f_method is None or f_method == result.method))
+        confirms = bool(matched and result.unauthorized_access)
+
         f.evidence.append(Evidence(
             kind="http_exchange",
-            summary=f"runtime {result.scenario} as {result.persona}: "
-                    f"{'UNAUTHORIZED ACCESS' if result.unauthorized_access else 'denied/ok'}",
+            summary=(f"runtime {result.scenario} as {result.persona}: "
+                     f"{'UNAUTHORIZED ACCESS' if result.unauthorized_access else 'denied/ok'}"
+                     f"{'' if matched else ' [endpoint/method MISMATCH — not counted]'}"),
             data=result.evidence, redacted=True,
             original_sha256=result.evidence.get("original_sha256", ""),
-            provenance={**(provenance or {}), "scenario": result.scenario,
-                        "persona": result.persona, "observed_at": dt.datetime.now(dt.timezone.utc).isoformat()},
+            provenance={
+                **(provenance or {}),
+                "validation_run_id": run_id, "finding_id": f.id,
+                "assessment_id": f.assessment_id,
+                "scenario": result.scenario, "persona": result.persona,
+                "method": result.method, "request_url": result.evidence.get("request", {}).get("url"),
+                "finding_endpoint": f.scope_ref, "finding_method": f_method,
+                "matched": matched, "unauthorized_access": result.unauthorized_access,
+                "status": result.status, "reachable": result.reachable, "error": result.error,
+                "confirms_finding": confirms,
+                "observed_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+            },
             sha256=_sha(result.evidence)))
-        if result.unauthorized_access:
-            f.confidence = Confidence.verified   # runtime-confirmed
+        if confirms:
+            f.confidence = Confidence.verified   # runtime-confirmed (matched + unauthorized)
         session.commit()
+        return run_id
+
+    def verify_finding(self, session: Session, finding_id: str, verifier, *,
+                       scenario: str, persona, base_url: str,
+                       path_values: dict | None = None, sensitive_fields=None,
+                       validation_run_id: str | None = None):
+        """Drive a runtime check FROM the finding so the request provably uses the
+        finding's exact endpoint + HTTP method, then attach correlated evidence."""
+        f = session.get(Finding, finding_id)
+        if f is None:
+            raise ValueError("finding not found")
+        method = _finding_method(f) or "GET"
+        endpoint = f.scope_ref
+        try:
+            path = endpoint.format(**(path_values or {p: f"test-{p}" for p in _params(endpoint)}))
+        except (KeyError, IndexError):
+            path = endpoint
+        url = base_url.rstrip("/") + path
+
+        if scenario == "no_authentication":
+            result = verifier.no_auth(method, url)
+        elif scenario == "bola_cross_user":
+            result = verifier.cross_user_bola(method, url, persona)
+        elif scenario == "bfla_user_to_admin":
+            result = verifier.ordinary_to_admin_bfla(method, url, persona)
+        elif scenario == "excessive_exposure":
+            result = verifier.excessive_exposure(method, url, persona, sensitive_fields or [])
+        elif scenario == "legitimate_access":
+            result = verifier.legitimate(method, url, persona)
+        else:
+            raise ValueError(f"unknown scenario '{scenario}'")
+
+        run_id = self.attach_runtime_evidence(session, finding_id, result,
+                                              validation_run_id=validation_run_id)
+        return result, run_id

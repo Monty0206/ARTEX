@@ -14,21 +14,50 @@ from sqlalchemy.orm import Session
 
 from ...models import Finding
 
-_VULN_CLASSES = {"source_weakness", "runtime_confirmed", "potential"}
+# The six honest classes (see docs/ACCESS_CONTROL.md).
+FINAL_CLASSES = ("source_weakness", "potential", "runtime_reachable",
+                 "runtime_unauthorized_confirmed", "protected", "inconclusive")
+# Classes that represent an actionable weakness.
+_VULN_CLASSES = {"source_weakness", "potential", "runtime_unauthorized_confirmed"}
 
 
 def _ev(f: Finding, kind: str) -> dict | None:
     for e in f.evidence:
         if e.kind == kind:
             return {"summary": e.summary, "data": e.data, "sha256": e.sha256,
+                    "provenance": e.provenance or {},
                     "created_at": e.created_at.isoformat() if e.created_at else None}
     return None
 
 
 def _all_ev(f: Finding, kind: str) -> list[dict]:
     return [{"summary": e.summary, "data": e.data, "sha256": e.sha256,
+             "provenance": e.provenance or {},
              "created_at": e.created_at.isoformat() if e.created_at else None}
             for e in f.evidence if e.kind == kind]
+
+
+def classify(source_class: str, runtime_provs: list[dict]) -> str:
+    """Final class from the source class + CORRELATED runtime evidence.
+
+    Only runtime evidence whose endpoint+method matched the finding may change
+    the outcome; a confirmation additionally requires unauthorized access.
+    """
+    matched = [r for r in runtime_provs if r.get("matched")]
+    if any(r.get("confirms_finding") for r in matched):
+        return "runtime_unauthorized_confirmed"
+    if source_class == "protected":
+        return "protected"
+    if source_class == "source_weakness":
+        return "source_weakness"            # a static code weakness stands on its own
+    # source_class == "potential": resolve with runtime, honestly.
+    if matched:
+        if any(r.get("error") for r in matched):
+            return "inconclusive"
+        if any(r.get("reachable") for r in matched):
+            return "runtime_reachable"      # reached at runtime, access controlled
+        return "inconclusive"
+    return "potential"
 
 
 def build_report(session: Session, assessment_id: str) -> dict:
@@ -40,15 +69,14 @@ def build_report(session: Session, assessment_id: str) -> dict:
     findings = []
     for f in rows:
         src = _ev(f, "source_evidence") or {}
-        ac_class = (src.get("data") or {}).get("ac_class", "unknown")
-        # A runtime-confirmed finding (confidence upgraded to 'verified') is
-        # reported as runtime_confirmed regardless of the original source class.
-        if f.confidence.value == "verified" and ac_class != "protected":
-            ac_class = "runtime_confirmed"
+        source_class = (src.get("data") or {}).get("ac_class", "unknown")
+        runtime = _all_ev(f, "http_exchange")
+        runtime_provs = [r.get("provenance", {}) for r in runtime]
+        ac_class = classify(source_class, runtime_provs)
         findings.append({
             "id": f.id, "title": f.title, "endpoint": f.scope_ref,
             "severity": f.severity.value, "confidence": f.confidence.value,
-            "ac_class": ac_class,
+            "source_class": source_class, "ac_class": ac_class,
             "required_privilege": (src.get("data") or {}).get("required_privilege"),
             "actual_behaviour": f.description,
             "auth_missing": (src.get("data") or {}).get("auth_missing"),
@@ -57,13 +85,14 @@ def build_report(session: Session, assessment_id: str) -> dict:
             "source_evidence": (src.get("data") or {}).get("source_evidence", []),
             "exposure_path": (_ev(f, "exposure_path") or {}).get("data"),
             "explanation": (_ev(f, "ac_explanation") or {}).get("data"),
-            "runtime_evidence": _all_ev(f, "http_exchange"),
+            "runtime_evidence": runtime,
             "remediation": f.remediation,
             "regression_test": (_ev(f, "regression_test") or {}).get("data", {}).get("test"),
             "integrity_hashes": [e.get("sha256") for e in
-                                 ([src] + _all_ev(f, "http_exchange")) if e and e.get("sha256")],
+                                 ([src] + runtime) if e and e.get("sha256")],
         })
 
+    by_class = {c: sum(1 for x in findings if x["ac_class"] == c) for c in FINAL_CLASSES}
     vulns = [x for x in findings if x["ac_class"] in _VULN_CLASSES]
     by_sev: dict = {}
     for x in vulns:
@@ -74,8 +103,9 @@ def build_report(session: Session, assessment_id: str) -> dict:
         "summary": {
             "total_findings": len(findings),
             "vulnerabilities": len(vulns),
-            "protected_endpoints": sum(1 for x in findings if x["ac_class"] == "protected"),
-            "runtime_confirmed": sum(1 for x in findings if x["ac_class"] == "runtime_confirmed"),
+            "protected_endpoints": by_class["protected"],
+            "runtime_confirmed": by_class["runtime_unauthorized_confirmed"],
+            "by_class": by_class,
             "by_severity": by_sev,
         },
         "findings": findings,
@@ -99,11 +129,18 @@ def render_html(report: dict) -> str:
         parts = []
         for n in ep.get("nodes", []):
             ok = n.get("present")
+            inferred = n.get("evidenced", True) is False
             mark = "✔" if ok else "✘ MISSING"
+            if inferred:
+                mark += " (inferred)"
             cls = "ok" if ok else "bad"
+            if inferred:
+                cls += " inferred"
             parts.append(f'<span class="node {cls}">{esc(n.get("kind"))}: {esc(n.get("label"))} {mark}</span>')
         chain = '<span class="arrow">→</span>'.join(parts)
-        return f'<div class="path">{chain}</div><p class="muted">{esc(ep.get("explanation",""))}</p>'
+        return (f'<div class="path">{chain}</div><p class="muted">{esc(ep.get("explanation",""))}</p>'
+                f'<p class="muted">Nodes marked <em>(inferred)</em> are not backed by resolved '
+                f'source evidence.</p>')
 
     rows = []
     for f in report["findings"]:
@@ -120,7 +157,13 @@ def render_html(report: dict) -> str:
         runtime = ""
         for r in f.get("runtime_evidence", []):
             d = r.get("data", {})
+            p = r.get("provenance", {})
+            corr = (f'run={esc(str(p.get("validation_run_id"))[:8])} · '
+                    f'{esc(p.get("method"))} {esc(p.get("finding_endpoint"))} · '
+                    f'matched={esc(p.get("matched"))} · confirms={esc(p.get("confirms_finding"))} · '
+                    f'status={esc(p.get("status"))}')
             runtime += (f'<div class="rt"><b>{esc(r.get("summary"))}</b>'
+                        f'<div class="muted">{corr}</div>'
                         f'<pre>{esc(_compact(d))}</pre>'
                         f'<span class="muted">integrity: {esc(r.get("sha256",""))[:16]}…</span></div>')
         reg = f.get("regression_test")
@@ -147,6 +190,7 @@ def render_html(report: dict) -> str:
 
     s = report["summary"]
     sev_bits = " · ".join(f"{k}: {v}" for k, v in s.get("by_severity", {}).items()) or "none"
+    class_bits = " · ".join(f"{k}: {v}" for k, v in s.get("by_class", {}).items() if v)
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ARTEX Access-Control Exposure Report</title>
@@ -170,15 +214,17 @@ def render_html(report: dict) -> str:
   .path {{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:6px 0; }}
   .node {{ border:1px solid #cdd5df; border-radius:6px; padding:2px 8px; font-size:.8rem; }}
   .node.bad {{ border-color:#d2601a; color:#b1121a; font-weight:600; }}
+  .node.inferred {{ border-style:dashed; color:#6b7483; }}
   .arrow {{ color:#8a93a2; }} .muted {{ color:#6b7483; font-size:.85rem; }}
   ol.expl li, ul.src li {{ margin:2px 0; }}
 </style></head><body>
   <h1>Access-Control Exposure Report</h1>
   <div class="muted">Assessment {esc(report['assessment_id'])} · generated {esc(report['generated_at'])}</div>
   <div class="banner">
-    <b>Summary:</b> {esc(s['vulnerabilities'])} potential/confirmed exposure(s)
-    ({esc(s['runtime_confirmed'])} runtime-confirmed), {esc(s['protected_endpoints'])} protected endpoint(s).
-    Severity — {esc(sev_bits)}.<br>
+    <b>Summary:</b> {esc(s['vulnerabilities'])} actionable weakness(es)
+    ({esc(s['runtime_confirmed'])} runtime-confirmed), {esc(s['protected_endpoints'])} protected endpoint(s).<br>
+    <b>By class:</b> {esc(class_bits or 'none')}<br>
+    <b>By severity:</b> {esc(sev_bits)}<br>
     <span class="muted">{esc(report['notice'])}</span>
   </div>
   {''.join(rows) or '<p>No access-control weaknesses found.</p>'}

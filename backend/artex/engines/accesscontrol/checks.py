@@ -63,19 +63,36 @@ def _remediation(weakness: str) -> str:
     }.get(weakness, "Add the missing access-control enforcement.")
 
 
+def _url_expr(r: RouteModel, first_value: str = "obj.id") -> str:
+    """Produce a valid Python expression for the request path.
+
+    With path params, emits `'/orders/{order_id}'.format(order_id=obj.id, ...)`;
+    otherwise a plain string literal. The first param binds to `first_value`
+    (e.g. a created test object's id), others to synthetic placeholders.
+    """
+    if not r.path_params:
+        return repr(r.path)
+    kwargs = []
+    for i, p in enumerate(r.path_params):
+        kwargs.append(f"{p}={first_value}" if i == 0 else f"{p}={'test-' + p!r}")
+    return f"{r.path!r}.format({', '.join(kwargs)})"
+
+
 def _regression_test(r: RouteModel, weakness: str) -> str:
     m = r.method.lower()
-    if weakness in ("bola",):
-        return (f"def test_{r.handler_name}_denies_cross_user_access(client, user_a, user_b):\n"
-                f"    obj = create_test_record(owner=user_a)\n"
-                f"    resp = client.{m}(f'{r.path}'.format(**{{'{(r.path_params or ['id'])[0]}': obj.id}}), headers=user_b)\n"
+    if weakness == "bola":
+        return (f"def test_{r.handler_name}_denies_cross_user_access("
+                f"client, user_a_headers, user_b_headers):\n"
+                f"    obj = create_test_record(owner='user_a')  # ARTEX-created disposable record\n"
+                f"    resp = client.{m}({_url_expr(r)}, headers=user_b_headers)\n"
                 f"    assert resp.status_code in (403, 404)")
     if weakness in ("bfla", "unprotected_admin"):
-        return (f"def test_{r.handler_name}_denies_non_admin(client, ordinary_user):\n"
-                f"    resp = client.{m}('{r.path}', headers=ordinary_user)\n"
+        return (f"def test_{r.handler_name}_denies_non_admin(client, ordinary_user_headers):\n"
+                f"    resp = client.{m}({_url_expr(r, first_value=repr('test-id'))}, "
+                f"headers=ordinary_user_headers)\n"
                 f"    assert resp.status_code == 403")
     return (f"def test_{r.handler_name}_requires_auth(client):\n"
-            f"    resp = client.{m}('{r.path}')\n"
+            f"    resp = client.{m}({_url_expr(r, first_value=repr('test-id'))})\n"
             f"    assert resp.status_code in (401, 403)")
 
 

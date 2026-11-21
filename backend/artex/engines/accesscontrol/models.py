@@ -62,6 +62,7 @@ class PathNode:
     present: bool = True
     file: str | None = None
     line: int | None = None
+    evidenced: bool = True   # True = backed by source (file:line/observed); False = inferred
 
 
 @dataclass
