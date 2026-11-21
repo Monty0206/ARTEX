@@ -41,6 +41,18 @@ rebuilding the platform. Enforced by `tests/test_registry.py`. Preserves the
 authorization core, budget guard, audit logging, and evidence-grounding rule
 unchanged.
 
+## ADR-0009 — Controlled-validation authorization gate (Phase 5) — PROPOSED
+**Status:** proposed, awaiting approval (no code written; `authorization.py`
+unmodified). **Decision:** replace the blanket mutating-action denial with
+mutation *allow-by-exception* — a second deny-by-default allowlist (explicit
+human `allow_controlled_writes` grant + disposable test-resource allowlist +
+reversibility/safety classifier + test-credential isolation) layered on top of
+the unchanged scope and intensity controls. Adds evidence capture with
+deterministic redaction, integrity hashes, provenance, and a write ledger.
+Non-mutating actions keep the exact current path, so Phase 1/2 behaviour and all
+54 existing tests are unchanged. **Full ADR:**
+`docs/adr/ADR-0009-controlled-validation-gate.md`. **Spec:** `docs/PHASE5_SPEC.md`.
+
 ## ADR-0008 — Discovery via an injectable probe backend
 **Decision:** The Phase-2 discovery engine depends on a `ProbeBackend` protocol,
 not a concrete network library. `LiveProbeBackend` (stdlib sockets/ssl + httpx)
