@@ -39,10 +39,25 @@ Legend: ✅ done · 🟡 scaffolded (interface + partial impl) · ⬜ not starte
 - 🟡 Engine interface + `EntryPointEngine` skeleton
 - ⬜ Attack-path graph (public → intermediate → private → protected)
 
-## Phase 5 — AuthN/AuthZ + Vulnerability + Exposure (Engines D, E, F)
-- 🟡 Engine interfaces + skeletons
-- ⬜ Controlled validation with authorized test accounts + synthetic data
-- ⬜ OWASP API Top 10 deterministic checks + evidence capture
+## Phase 5 — Controlled validation gate + evidence (ADR-0009)  ✅ CORE IMPLEMENTED
+- ✅ Gate extension: controlled-write path (additive, deny-by-default) in `authorize()`
+- ✅ Single-operator model: human grant + per-assessment fresh confirmation; AI/engines can't grant
+- ✅ Approved, isolated, non-production `TestEnvironment` required; production read-only; fail-closed
+- ✅ ARTEX-created disposable `TestResource` allowlist; `operator_declared` read-only
+- ✅ Reversibility + safety classifier (no destructive op, no bulk, write quota)
+- ✅ Test-credential isolation
+- ✅ Re-validated on **every** write via `ControlledWriteService` (injectable executor)
+- ✅ Deterministic redaction (headers/body/URL/patterns) + integrity hash + provenance
+- ✅ `WriteLedger` records env identity, resource, grant, operator attribution, confirmation
+- ✅ Data model: TestEnvironment, TestResource, WriteLedger, Authorization + Evidence columns
+- ✅ 46 new tests (positive + negative per condition; self-grant, confirmation reuse,
+  production write, out-of-resource write); all 100 tests pass
+- ⬜ Operator **authentication** binding (no login/session system yet — grants set via data layer)
+- ⬜ REST API endpoints for operator actions (approve env, register resource, grant, confirm, write)
+- ⬜ Engine D/E/F: generate write *proposals* from findings; OWASP API Top 10 deterministic checks
+- ⬜ DB migrations (Alembic) for the new tables/columns
+
+## Phase 6 — AI Orchestration (ASRI)
 
 ## Phase 6 — AI Orchestration (ASRI)
 - ✅ Provider interface + Offline/Claude/Modal/OpenAI-compatible providers

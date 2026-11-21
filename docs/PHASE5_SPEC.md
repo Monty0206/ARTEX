@@ -1,5 +1,13 @@
 # Phase 5 — Controlled Validation & Evidence: Technical Specification
 
+> **Implementation status (core implemented):** the authorization-gate extension,
+> data model (`TestEnvironment`, `TestResource`, `WriteLedger`, Authorization +
+> Evidence columns), the deterministic redactor, and the `ControlledWriteService`
+> (every write re-validated by the gate) are implemented and tested — 100 tests
+> pass (54 prior preserved + 46 new). **Not yet built:** operator *authentication*
+> binding, REST endpoints for operator actions, the write-proposal-generating
+> validation engines (D/E/F), and Alembic migrations. See `docs/CHECKLIST.md`.
+
 Companion to **ADR-0009**. This document specifies the gate extension, data
 model, decision flow, evidence/redaction design, threat model, test plan, and
 edge cases. **No code is written until this is approved.** `authorization.py`

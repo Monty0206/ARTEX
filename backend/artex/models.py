@@ -102,7 +102,81 @@ class Authorization(Base):
     intensity: Mapped[str] = mapped_column(String(32), default="safe")
     notes: Mapped[str] = mapped_column(Text, default="")
 
+    # --- Phase 5: single-operator controlled-write grant (defaults deny writes) ---
+    operator_id: Mapped[str] = mapped_column(String(200), default="")
+    allow_controlled_writes: Mapped[bool] = mapped_column(Integer, default=0)
+    granted_by: Mapped[str] = mapped_column(String(200), default="")
+    granted_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    write_quota: Mapped[int] = mapped_column(Integer, default=0)
+    writes_used: Mapped[int] = mapped_column(Integer, default=0)
+    test_accounts: Mapped[list] = mapped_column(JSON, default=list)   # credential ref NAMES
+    test_resource_scope_hash: Mapped[str] = mapped_column(String(64), default="")
+    # Fresh per-assessment confirmation: {confirmed_by, confirmed_at, nonce, active}
+    cw_confirmation: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
     assessment: Mapped[Assessment] = relationship(back_populates="authorization")
+
+
+class TestEnvironment(Base):
+    __tablename__ = "test_environments"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    assessment_id: Mapped[str] = mapped_column(ForeignKey("assessments.id"))
+    name: Mapped[str] = mapped_column(String(200), default="")
+    classification: Mapped[str] = mapped_column(String(32), default="unclassified")  # non_production|production|unclassified
+    isolated: Mapped[bool] = mapped_column(Integer, default=0)
+    approved: Mapped[bool] = mapped_column(Integer, default=0)
+    approved_by: Mapped[str] = mapped_column(String(200), default="")
+    approved_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approval_details: Mapped[dict] = mapped_column(JSON, default=dict)
+    scope_targets: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(32), default="active")  # active|revoked
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class TestResource(Base):
+    __tablename__ = "test_resources"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    assessment_id: Mapped[str] = mapped_column(ForeignKey("assessments.id"))
+    environment_id: Mapped[str] = mapped_column(ForeignKey("test_environments.id"))
+    kind: Mapped[str] = mapped_column(String(32), default="record")  # record|object|account|file
+    identifier: Mapped[str] = mapped_column(String(500))
+    scope_target: Mapped[str] = mapped_column(String(300))
+    origin: Mapped[str] = mapped_column(String(32), default="artex_created")  # artex_created|operator_declared
+    disposable: Mapped[bool] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(32), default="active")  # active|cleaned_up|revoked
+    attested_by: Mapped[str] = mapped_column(String(200), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class WriteLedger(Base):
+    __tablename__ = "write_ledger"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)  # == action_id
+    assessment_id: Mapped[str] = mapped_column(ForeignKey("assessments.id"))
+    authorization_id: Mapped[str | None] = mapped_column(ForeignKey("authorizations.id"), nullable=True)
+    environment_id: Mapped[str | None] = mapped_column(ForeignKey("test_environments.id"), nullable=True)
+    environment_classification: Mapped[str] = mapped_column(String(32), default="")
+    test_resource_id: Mapped[str | None] = mapped_column(ForeignKey("test_resources.id"), nullable=True)
+    authorization_grant: Mapped[bool] = mapped_column(Integer, default=0)
+    operator_id: Mapped[str] = mapped_column(String(200), default="")
+    granted_by: Mapped[str] = mapped_column(String(200), default="")
+    env_approved_by: Mapped[str] = mapped_column(String(200), default="")
+    confirmed_by: Mapped[str] = mapped_column(String(200), default="")
+    confirmed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    engine: Mapped[str] = mapped_column(String(64), default="")
+    actor: Mapped[str] = mapped_column(String(120), default="")
+    operation: Mapped[str] = mapped_column(String(32), default="")  # create|update|cleanup
+    decision: Mapped[str] = mapped_column(String(16), default="")   # allow|deny
+    reason: Mapped[str] = mapped_column(Text, default="")
+    reversible: Mapped[bool] = mapped_column(Integer, default=0)
+    rollback_status: Mapped[str] = mapped_column(String(16), default="not_needed")
+    before_ref: Mapped[dict] = mapped_column(JSON, default=dict)
+    after_ref: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 class Target(Base):
@@ -166,6 +240,10 @@ class Evidence(Base):
     summary: Mapped[str] = mapped_column(Text, default="")
     data: Mapped[dict] = mapped_column(JSON, default=dict)
     sha256: Mapped[str] = mapped_column(String(64), default="")
+    # --- Phase 5: redaction + provenance ---
+    redacted: Mapped[bool] = mapped_column(Integer, default=0)
+    original_sha256: Mapped[str] = mapped_column(String(64), default="")
+    provenance: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     finding: Mapped[Finding] = relationship(back_populates="evidence")

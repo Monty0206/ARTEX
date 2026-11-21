@@ -31,9 +31,16 @@ sensitive files) over an injectable probe backend, every probe gated by the
 authorization core, rate-limited, audited, evidence-recorded, and ASRI-analyzed.
 See `docs/DISCOVERY.md`.
 
-Later phases (private-API intelligence, entry-point graph, controlled
-validation, reporting, retesting, dashboard) are scaffolded with documented
-interfaces and built out incrementally. See `docs/CHECKLIST.md`.
+**Phase 5 (Controlled-validation gate + evidence)** core is implemented and
+tested: the authorization gate now supports operator-granted controlled writes
+against approved, isolated, non-production test environments only (production is
+read-only; fail-closed on ambiguity), with deterministic evidence redaction and a
+write ledger. See `docs/adr/ADR-0009-controlled-validation-gate.md`,
+`docs/PHASE5_SPEC.md`.
+
+Later phases (private-API intelligence, entry-point graph, reporting, retesting,
+dashboard) are scaffolded with documented interfaces and built out
+incrementally. See `docs/CHECKLIST.md`.
 
 ## Quickstart (backend, no credentials needed)
 
