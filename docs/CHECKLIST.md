@@ -35,10 +35,14 @@ Legend: ✅ done · 🟡 scaffolded (interface + partial impl) · ⬜ not starte
 - ⬜ OWASP API Top 10 deterministic checks + evidence capture
 
 ## Phase 6 — AI Orchestration (ASRI)
-- ✅ Provider interface + Offline/Claude/Modal providers
-- ✅ Model router (routing, failure/timeout handling, usage capture)
+- ✅ Provider interface + Offline/Claude/Modal/OpenAI-compatible providers
+- ✅ **Config-driven model registry** (register/enable/disable/replace via JSON or runtime)
+- ✅ **Provider factory** (credentials referenced by env-var name, never stored)
+- ✅ Model router (config-driven resolution, priority, failure/timeout fallback, usage capture)
 - ✅ Cross-model comparison (agreement/disagreement/assumptions/gaps/tests)
 - ✅ Role prompts (authorized-security framing)
+- ✅ Add-a-model documentation (`docs/ADD_A_MODEL.md`) + `models.example.json`
+- ✅ Tests proving a new model registers without core changes (`tests/test_registry.py`)
 - 🟡 Benchmark suite (interface + offline harness; real datasets pending)
 - ⬜ Modal deployment files wired to live GPUs
 

@@ -1,11 +1,16 @@
-"""Model router — selects a provider per role, enforces budget, captures usage.
+"""Model router — config-driven model selection, budget enforcement, usage capture.
 
-Routing rules:
-  - Each of the four roles maps to a preferred provider.
-  - In "offline" mode, every role uses the OfflineProvider.
-  - In "auto" mode, configured providers are used; any failure (error/timeout)
-    falls back to the OfflineProvider so the pipeline never hard-fails.
-  - A complexity heuristic can escalate a routine task's role to a stronger one.
+Routing:
+  - Models are defined in the `ModelRegistry` (config-driven; see registry.py).
+    No model-specific code lives here — new models are added by configuration.
+  - For a role, the registry's highest-priority enabled model is chosen.
+  - Providers are built lazily via the provider factory and cached per spec key.
+  - Safety gate: in "offline" mode (or if a provider can't be built or fails),
+    the built-in offline provider is used so the pipeline never hard-fails and
+    never makes an unintended network call.
+  - A complexity heuristic can escalate routine work to the 'lead' role.
+
+Preserved from Phase 1: BudgetGuard, offline fallback, usage/cost accounting.
 """
 from __future__ import annotations
 
@@ -14,16 +19,17 @@ from dataclasses import dataclass
 from ..config import Settings, get_settings
 from .prompts import system_prompt
 from .providers import (
-    ClaudeProvider,
-    ModalProvider,
     ModelRequest,
     ModelResponse,
     OfflineProvider,
     Provider,
+    ProviderBuildError,
+    build_provider,
 )
+from .registry import ROLES, ModelRegistry, ModelSpec, default_registry
 from .usage import BudgetGuard, estimate_cost
 
-ROLES = ("lead", "research", "coder", "reviewer")
+__all__ = ["ROLES", "ModelRouter", "RoutedResult"]
 
 
 @dataclass
@@ -32,32 +38,43 @@ class RoutedResult:
     response: ModelResponse
     cost_usd: float
     fell_back: bool
+    model_key: str
 
 
 class ModelRouter:
-    def __init__(self, settings: Settings | None = None, budget: BudgetGuard | None = None):
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        budget: BudgetGuard | None = None,
+        registry: ModelRegistry | None = None,
+    ):
         self.settings = settings or get_settings()
         self.offline = OfflineProvider()
         self.budget = budget or BudgetGuard(
             monthly_cap_usd=self.settings.budget_monthly_usd,
             per_assessment_cap_usd=self.settings.budget_per_assessment_usd,
         )
-        self._providers = self._build_providers()
+        self.registry = registry or default_registry(self.settings)
+        self._provider_cache: dict[str, Provider] = {}
 
-    def _build_providers(self) -> dict[str, Provider]:
-        providers: dict[str, Provider] = {r: self.offline for r in ROLES}
-        if self.settings.ai_mode != "auto":
-            return providers
-        s = self.settings
-        if s.anthropic_api_key:
-            providers["lead"] = ClaudeProvider(s.anthropic_api_key, s.anthropic_model)
-        if s.modal_research_url:
-            providers["research"] = ModalProvider(s.modal_research_url, "research-open-weight")
-        if s.modal_coder_url:
-            providers["coder"] = ModalProvider(s.modal_coder_url, "coder-open-weight")
-        if s.modal_reviewer_url:
-            providers["reviewer"] = ModalProvider(s.modal_reviewer_url, "reviewer-open-weight")
-        return providers
+    # ---- resolution ---------------------------------------------------------
+
+    def resolve_spec(self, role: str) -> ModelSpec:
+        """The ModelSpec that would serve this role (never None → offline)."""
+        spec = self.registry.for_role(role)
+        if spec is not None:
+            return spec
+        return ModelSpec(
+            key=f"offline-{role}", provider="offline",
+            model_id="offline-deterministic", roles=[role], priority=1000,
+        )
+
+    def _provider_for(self, spec: ModelSpec) -> Provider:
+        if spec.provider == "offline":
+            return OfflineProvider(label=spec.model_id)
+        if spec.key not in self._provider_cache:
+            self._provider_cache[spec.key] = build_provider(spec)
+        return self._provider_cache[spec.key]
 
     @staticmethod
     def escalate(role: str, complexity: float) -> str:
@@ -65,6 +82,8 @@ class ModelRouter:
         if role in ("research", "coder") and complexity >= 0.8:
             return "lead"
         return role
+
+    # ---- routing ------------------------------------------------------------
 
     def route(
         self,
@@ -78,34 +97,64 @@ class ModelRouter:
     ) -> RoutedResult:
         role = role if role in ROLES else "lead"
         role = self.escalate(role, complexity)
-        provider = self._providers.get(role, self.offline)
 
+        spec = self.resolve_spec(role)
+
+        # Safety gate: offline mode never uses a networked provider.
+        if spec.provider != "offline" and self.settings.ai_mode == "offline":
+            spec = ModelSpec(
+                key=f"offline-{role}", provider="offline",
+                model_id="offline-deterministic", roles=[role], priority=1000,
+            )
+
+        # Apply per-model inference settings (spec wins, caller default otherwise).
+        eff_max = int(spec.inference.get("max_tokens", max_tokens))
+        eff_temp = float(spec.inference.get("temperature", 0.2))
         req = ModelRequest(
             role=role,
             system=system_prompt(role),
             prompt=prompt,
-            max_tokens=max_tokens,
+            max_tokens=eff_max,
+            temperature=eff_temp,
             context=context or {},
         )
 
-        # Pre-flight budget guard using a conservative projection.
-        projected = estimate_cost(
-            "claude" if provider.name == "claude" else provider.name,
-            prompt_tokens=len(prompt) // 4 + 200,
-            completion_tokens=max_tokens,
-        )
-        # Offline never costs; only guard paid providers.
+        # Build provider; on build failure fall back to the offline provider.
+        try:
+            provider = self._provider_for(spec)
+        except ProviderBuildError:
+            provider = self.offline
+            spec = ModelSpec(
+                key=f"offline-{role}", provider="offline",
+                model_id="offline-deterministic", roles=[role], priority=1000,
+            )
+
+        # Budget pre-flight (paid providers only; offline is free).
         if provider.name != "offline":
+            projected = self._estimate(spec, len(prompt) // 4 + 200, eff_max)
             self.budget.check(assessment_id, projected)
 
         resp = provider.generate(req)
         fell_back = False
-        if not resp.ok and provider is not self.offline:
-            # Fallback to offline so the pipeline continues.
+        if not resp.ok and provider.name != "offline":
             resp = self.offline.generate(req)
             fell_back = True
 
-        cost = estimate_cost(resp.model, resp.prompt_tokens, resp.completion_tokens)
-        if cost > 0:
-            self.budget.record(assessment_id, cost)
-        return RoutedResult(role=role, response=resp, cost_usd=cost, fell_back=fell_back)
+        if provider.name == "offline" or fell_back:
+            cost = 0.0
+        else:
+            cost = self._estimate(spec, resp.prompt_tokens, resp.completion_tokens)
+            if cost > 0:
+                self.budget.record(assessment_id, cost)
+
+        return RoutedResult(
+            role=role, response=resp, cost_usd=cost,
+            fell_back=fell_back, model_key=spec.key,
+        )
+
+    @staticmethod
+    def _estimate(spec: ModelSpec, prompt_tokens: int, completion_tokens: int) -> float:
+        if spec.cost_per_1k:
+            p, c = spec.cost_per_1k
+            return round((prompt_tokens / 1000.0) * p + (completion_tokens / 1000.0) * c, 6)
+        return estimate_cost(spec.model_id, prompt_tokens, completion_tokens)

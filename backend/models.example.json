@@ -1,0 +1,49 @@
+{
+  "_comment": "Copy to models.json and set ARTEX_MODELS_CONFIG=/abs/path/models.json. Credentials are referenced by env-var NAME only (api_key_env); never put secret values here. Endpoints may use ${ENV_VAR} placeholders. See docs/ADD_A_MODEL.md.",
+  "models": [
+    {
+      "key": "claude-lead",
+      "provider": "claude",
+      "model_id": "claude-fable-5-2",
+      "roles": ["lead"],
+      "api_key_env": "ARTEX_ANTHROPIC_API_KEY",
+      "inference": { "temperature": 0.2, "max_tokens": 800 },
+      "cost_per_1k": [0.003, 0.015],
+      "priority": 10,
+      "enabled": true
+    },
+    {
+      "key": "research-open-weight",
+      "provider": "modal",
+      "model_id": "research-open-weight",
+      "roles": ["research"],
+      "endpoint": "${ARTEX_MODAL_RESEARCH_URL}",
+      "inference": { "temperature": 0.3, "max_tokens": 1024 },
+      "priority": 10,
+      "enabled": true,
+      "notes": "standard open-weight instruct model (no abliterated models)"
+    },
+    {
+      "key": "coder-open-weight",
+      "provider": "openai_compatible",
+      "model_id": "Qwen2.5-Coder-32B-Instruct",
+      "roles": ["coder"],
+      "endpoint": "${ARTEX_CODER_ENDPOINT}",
+      "api_key_env": "ARTEX_CODER_API_KEY",
+      "inference": { "temperature": 0.1, "max_tokens": 1536 },
+      "priority": 10,
+      "enabled": true
+    },
+    {
+      "key": "new-model-added-after-deploy",
+      "provider": "openai_compatible",
+      "model_id": "some-new-open-weight-model",
+      "roles": ["reviewer"],
+      "endpoint": "${ARTEX_NEW_MODEL_ENDPOINT}",
+      "api_key_env": "ARTEX_NEW_MODEL_API_KEY",
+      "priority": 20,
+      "enabled": false,
+      "notes": "example: a model added later with ZERO code changes; flip enabled=true"
+    }
+  ]
+}

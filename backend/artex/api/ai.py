@@ -20,24 +20,40 @@ def get_router() -> ModelRouter:
     return _router_singleton
 
 
+POLICY = "standard open-weight / API (no abliterated models)"
+
+
 @router.get("/models")
 def model_status():
+    """Model-intelligence status for the dashboard: registered models + the
+    model currently resolved for each role. Config-driven (see ModelRegistry)."""
     s = get_settings()
     mr = get_router()
     return {
         "ai_mode": s.ai_mode,
         "roles": {
-            role: {
-                "provider": mr._providers.get(role).name,  # noqa: SLF001 (status view)
-                "policy": "standard open-weight / API (no abliterated models)",
-            }
+            role: _role_status(mr, role)
             for role in ROLES
         },
+        "models": [m.to_status() for m in mr.registry.all()],
         "budget": {
             "monthly_cap_usd": mr.budget.monthly_cap_usd,
             "per_assessment_cap_usd": mr.budget.per_assessment_cap_usd,
             "monthly_spent_usd": mr.budget.monthly_spent,
         },
+    }
+
+
+def _role_status(mr, role: str) -> dict:
+    spec = mr.resolve_spec(role)
+    # Reflect the safety gate: offline mode serves offline regardless.
+    provider = "offline" if mr.settings.ai_mode == "offline" else spec.provider
+    return {
+        "provider": provider,
+        "model_key": spec.key,
+        "model_id": spec.model_id if provider != "offline" else "offline-deterministic",
+        "enabled": spec.enabled,
+        "policy": POLICY,
     }
 
 

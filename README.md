@@ -16,9 +16,10 @@ Phase 1 (foundation) is implemented and tested:
 
 - FastAPI backend with config, DB models, and schemas
 - **Deterministic authorization & scope-enforcement core** (`artex.authorization`)
-- **ASRI multi-model layer**: provider interface, model router, and the
-  cross-model comparison engine (agreement / disagreement / unsupported
-  assumptions / missing evidence / additional tests)
+- **ASRI multi-model layer**: config-driven **model registry** (add / enable /
+  disable / replace models without code changes), provider factory, model
+  router, and the cross-model comparison engine (agreement / disagreement /
+  unsupported assumptions / missing evidence / additional tests)
 - Pluggable AI providers (Claude API, Modal-hosted open-weight models) with a
   deterministic offline provider so the system runs and is testable with **no**
   external credentials
@@ -42,6 +43,7 @@ uvicorn artex.main:app --reload
 ## Key documents
 
 - `docs/ARCHITECTURE.md` — system architecture and module boundaries
+- `docs/ADD_A_MODEL.md` — how to add/enable/replace an AI model via config, no code changes
 - `docs/MODEL_POLICY.md` — AI model policy, incl. the abliterated-model decision
 - `docs/DEPLOYMENT.md` — deployment, Modal, cost control (< $100/mo target)
 - `docs/CHECKLIST.md` — phase-by-phase implementation checklist

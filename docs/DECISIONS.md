@@ -30,6 +30,17 @@ drop-in replacements.
 `BudgetGuard` enforces per-assessment and monthly caps before each call.
 **Rationale:** the < $100/mo constraint is real; no GPU runs continuously.
 
+## ADR-0007 — Config-driven model registry + provider factory
+**Decision:** AI models are defined as `ModelSpec` data in a registry (JSON file
+via `ARTEX_MODELS_CONFIG`, or runtime registration), resolved to providers by a
+factory keyed on provider type. Adding/enabling/disabling/replacing a model is a
+configuration change; the core is not edited. Credentials are referenced by
+env-var **name**, never stored in config or code. **Rationale:** future-proof
+modularity — new open-weight models can be added post-deployment without
+rebuilding the platform. Enforced by `tests/test_registry.py`. Preserves the
+authorization core, budget guard, audit logging, and evidence-grounding rule
+unchanged.
+
 ## ADR-0006 — Every finding carries evidence refs + confidence
 **Decision:** A `Finding` without `evidence_refs` cannot be `verified`.
 **Rationale:** no vulnerability is claimed from AI suspicion alone.

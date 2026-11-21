@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     modal_coder_url: str | None = None
     modal_reviewer_url: str | None = None
 
+    # Optional path to a JSON model registry file (add/replace/disable models
+    # after deployment without touching code). See docs/ADD_A_MODEL.md.
+    models_config: str | None = None
+
     # Budget guard (USD)
     budget_monthly_usd: float = 100.0
     budget_per_assessment_usd: float = 20.0

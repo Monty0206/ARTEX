@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -69,6 +70,11 @@ class OfflineProvider:
         "reviewer": 0.40,     # more skeptical / downgrades confidence
     }
 
+    def __init__(self, label: str = "offline-deterministic"):
+        # Label lets a config-registered offline model surface its own id while
+        # remaining a zero-cost, no-network deterministic provider.
+        self.label = label
+
     def generate(self, req: ModelRequest) -> ModelResponse:
         start = time.time()
         seed = int(hashlib.sha256((req.role + req.prompt).encode()).hexdigest(), 16)
@@ -101,7 +107,7 @@ class OfflineProvider:
         text = json.dumps(analysis, indent=2)
         return ModelResponse(
             text=text,
-            model="offline-deterministic",
+            model=self.label,
             prompt_tokens=_approx_tokens(req.system + req.prompt),
             completion_tokens=_approx_tokens(text),
             latency_ms=int((time.time() - start) * 1000),
@@ -210,6 +216,111 @@ class ModalProvider:
                 text="", model=self.model_label, ok=False, error=str(exc),
                 latency_ms=int((time.time() - start) * 1000),
             )
+
+
+class OpenAICompatibleProvider:
+    """Generic provider for any OpenAI-compatible /chat/completions endpoint.
+
+    Works with most self-hosted and third-party open-weight inference servers
+    (vLLM's OpenAI server, TGI, Ollama's OpenAI shim, etc.). Model-specific
+    settings come entirely from the ModelSpec — nothing is hardcoded in core.
+    """
+
+    name = "openai_compatible"
+
+    def __init__(self, endpoint: str, model_id: str, api_key: str | None = None):
+        self.endpoint = endpoint.rstrip("/")
+        self.model_id = model_id
+        self.api_key = api_key
+
+    def generate(self, req: ModelRequest) -> ModelResponse:
+        start = time.time()
+        try:
+            import httpx
+
+            headers = {"content-type": "application/json"}
+            if self.api_key:
+                headers["authorization"] = f"Bearer {self.api_key}"
+            url = self.endpoint
+            if not url.endswith("/chat/completions"):
+                url = url + "/v1/chat/completions"
+            resp = httpx.post(
+                url,
+                headers=headers,
+                json={
+                    "model": self.model_id,
+                    "max_tokens": req.max_tokens,
+                    "temperature": req.temperature,
+                    "messages": [
+                        {"role": "system", "content": req.system},
+                        {"role": "user", "content": req.prompt},
+                    ],
+                },
+                timeout=120,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            text = data["choices"][0]["message"]["content"]
+            usage = data.get("usage", {})
+            return ModelResponse(
+                text=text,
+                model=data.get("model", self.model_id),
+                prompt_tokens=usage.get("prompt_tokens", _approx_tokens(req.prompt)),
+                completion_tokens=usage.get("completion_tokens", _approx_tokens(text)),
+                latency_ms=int((time.time() - start) * 1000),
+                analysis=_try_parse_json(text),
+            )
+        except Exception as exc:  # noqa: BLE001
+            return ModelResponse(
+                text="", model=self.model_id, ok=False, error=str(exc),
+                latency_ms=int((time.time() - start) * 1000),
+            )
+
+
+def _expand_env(value: str | None) -> str | None:
+    """Expand ${VAR} placeholders in a config string from the environment."""
+    if value is None:
+        return None
+    import re
+
+    def sub(m):
+        return os.environ.get(m.group(1), "")
+
+    return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", sub, value)
+
+
+class ProviderBuildError(RuntimeError):
+    pass
+
+
+def build_provider(spec) -> Provider:
+    """Factory: construct a Provider from a ModelSpec. Credentials are read from
+    the environment variable the spec NAMES — never stored in spec or code.
+
+    Raises ProviderBuildError if a required endpoint/credential is missing, so the
+    router can fall back to offline instead of crashing.
+    """
+    provider = spec.provider
+    api_key = os.environ.get(spec.api_key_env) if spec.api_key_env else None
+    endpoint = _expand_env(spec.endpoint)
+
+    if provider == "offline":
+        return OfflineProvider(label=spec.model_id)
+    if provider == "claude":
+        if not api_key:
+            raise ProviderBuildError(
+                f"model '{spec.key}' needs credential env '{spec.api_key_env}'"
+            )
+        return ClaudeProvider(api_key, spec.model_id)
+    if provider == "modal":
+        if not endpoint:
+            raise ProviderBuildError(f"model '{spec.key}' needs an endpoint")
+        return ModalProvider(endpoint, spec.model_id)
+    if provider == "openai_compatible":
+        if not endpoint:
+            raise ProviderBuildError(f"model '{spec.key}' needs an endpoint")
+        return OpenAICompatibleProvider(endpoint, spec.model_id, api_key)
+    raise ProviderBuildError(f"unknown provider '{provider}'")
 
 
 def _try_parse_json(text: str) -> dict:
