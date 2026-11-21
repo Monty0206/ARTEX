@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from . import __version__
 from .api import ai as ai_api
 from .api import assessments as assessments_api
+from .api import discovery as discovery_api
 from .db import init_db
 
 
@@ -31,6 +32,7 @@ def create_app() -> FastAPI:
 
     app.include_router(assessments_api.router)
     app.include_router(ai_api.router)
+    app.include_router(discovery_api.router)
     return app
 
 

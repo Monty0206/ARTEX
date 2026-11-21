@@ -41,6 +41,18 @@ rebuilding the platform. Enforced by `tests/test_registry.py`. Preserves the
 authorization core, budget guard, audit logging, and evidence-grounding rule
 unchanged.
 
+## ADR-0008 — Discovery via an injectable probe backend
+**Decision:** The Phase-2 discovery engine depends on a `ProbeBackend` protocol,
+not a concrete network library. `LiveProbeBackend` (stdlib sockets/ssl + httpx)
+runs real probes; `SyntheticProbeBackend` serves canned data for deterministic
+tests and local synthetic targets. **Rationale:** real network scans are
+non-deterministic and unsafe to run in CI; the seam makes the full engine
+(gating, rate limits, classification, evidence, persistence) testable offline
+while the same code path runs live for operators. Every probe is still gated by
+the deterministic `authorize()` core and audited — the backend only performs an
+action after an allow decision. Sensitive-file checks record metadata only; the
+private body is never downloaded (evidence-grounding + data-minimization).
+
 ## ADR-0006 — Every finding carries evidence refs + confidence
 **Decision:** A `Finding` without `evidence_refs` cannot be `verified`.
 **Rationale:** no vulnerability is claimed from AI suspicion alone.

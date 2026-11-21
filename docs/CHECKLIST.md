@@ -13,11 +13,21 @@ Legend: ✅ done · 🟡 scaffolded (interface + partial impl) · ⬜ not starte
 - ✅ FastAPI app (health, assessments, scope, ai, findings routers)
 - ✅ Test suite (authorization, ASRI, API)
 
-## Phase 2 — Public Surface Discovery (Engine A)
-- 🟡 Engine interface + `PublicSurfaceEngine` skeleton
-- ⬜ Subdomain / DNS enumeration (scope-bound)
-- ⬜ HTTP fingerprinting, JS asset + source-map analysis
-- ⬜ Classification: discovered/reachable/exposed/vulnerable/unknown
+## Phase 2 — Public Surface Discovery (Engine A)  ✅ IMPLEMENTED
+- ✅ Working engine (`engines/discovery/`) over an injectable probe backend
+- ✅ Scope-bound subdomain + DNS resolution (authorized candidates only)
+- ✅ TCP port checks, HTTP fingerprinting (headers/tech/title), TLS inspection
+- ✅ API-doc discovery (OpenAPI/Swagger) + sensitive-file checks (metadata only)
+- ✅ Confidence classification: confirmed `exposed` vs suspected `discovered` vs `reachable`
+- ✅ Every probe gated by `authorize()`; rate limits, timeouts, intensity cap
+- ✅ Evidence with source/timestamp/sha256; full audit of allow+deny decisions
+- ✅ Assets & findings mapped back to authorized scope (`scope_ref`)
+- ✅ ASRI integration (advisory only; never elevates to `verified`)
+- ✅ API: start/list/get job, assets, findings, analyze
+- ✅ Live backend verified against a local HTTP target; 11 discovery tests
+- 🟡 JS asset / source-map deep analysis (basic tech fingerprint only so far)
+- ⬜ Passive-DNS / certificate-transparency subdomain enumeration
+- ⬜ DB migrations (Alembic) — currently `create_all` only
 
 ## Phase 3 — Private API Intelligence (Engine B)
 - 🟡 Engine interface + `PrivateApiEngine` skeleton

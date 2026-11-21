@@ -47,6 +47,70 @@ class ScopeCheckOut(BaseModel):
     matched_scope: dict | None = None
 
 
+class DiscoveryStartIn(BaseModel):
+    subdomains: list[str] | None = None
+    ports: list[int] | None = None
+    api_doc_paths: list[str] | None = None
+    sensitive_paths: list[str] | None = None
+    extra_hosts: list[str] = Field(default_factory=list)
+    max_requests: int = 300
+    min_interval_s: float = 0.0
+    request_timeout_s: float = 5.0
+    intensity_cap: str = Field(default="safe", pattern="^(passive|safe)$")
+    run_asri: bool = False
+    asri_max_findings: int = 5
+
+
+class JobOut(BaseModel):
+    id: str
+    assessment_id: str
+    engine: str
+    status: str
+    params: dict
+    stats: dict
+    note: str
+    started_at: dt.datetime
+    finished_at: dt.datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class EvidenceOut(BaseModel):
+    id: str
+    kind: str
+    summary: str
+    data: dict
+    sha256: str
+    created_at: dt.datetime
+
+    model_config = {"from_attributes": True}
+
+
+class AssetOut(BaseModel):
+    id: str
+    kind: str
+    value: str
+    scope_ref: str
+    confidence: str
+    attributes: dict
+
+    model_config = {"from_attributes": True}
+
+
+class FindingOut(BaseModel):
+    id: str
+    engine: str
+    title: str
+    description: str
+    severity: str
+    confidence: str
+    scope_ref: str
+    asset_id: str | None = None
+    evidence: list[EvidenceOut] = Field(default_factory=list)
+
+    model_config = {"from_attributes": True}
+
+
 class CompareIn(BaseModel):
     hypothesis: str
     evidence: list[str] = Field(default_factory=list)

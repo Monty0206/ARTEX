@@ -14,7 +14,7 @@ os.environ["ARTEX_ENV"] = "test"
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from artex.db import init_db  # noqa: E402
+from artex.db import SessionLocal, init_db  # noqa: E402
 from artex.main import app  # noqa: E402
 
 
@@ -27,3 +27,12 @@ def _db():
 @pytest.fixture
 def client():
     return TestClient(app)
+
+
+@pytest.fixture
+def db_session():
+    s = SessionLocal()
+    try:
+        yield s
+    finally:
+        s.close()

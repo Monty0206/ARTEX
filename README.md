@@ -25,9 +25,15 @@ Phase 1 (foundation) is implemented and tested:
   external credentials
 - Test suite (`backend/tests`)
 
-Later phases (discovery engines, entry-point graph, controlled validation,
-reporting, retesting, dashboard) are scaffolded with documented interfaces and
-built out incrementally. See `docs/CHECKLIST.md`.
+**Phase 2 (Public Attack-Surface Discovery)** is implemented and tested: a
+working discovery engine (DNS → ports → HTTP fingerprint → TLS → API docs →
+sensitive files) over an injectable probe backend, every probe gated by the
+authorization core, rate-limited, audited, evidence-recorded, and ASRI-analyzed.
+See `docs/DISCOVERY.md`.
+
+Later phases (private-API intelligence, entry-point graph, controlled
+validation, reporting, retesting, dashboard) are scaffolded with documented
+interfaces and built out incrementally. See `docs/CHECKLIST.md`.
 
 ## Quickstart (backend, no credentials needed)
 
@@ -43,6 +49,7 @@ uvicorn artex.main:app --reload
 ## Key documents
 
 - `docs/ARCHITECTURE.md` — system architecture and module boundaries
+- `docs/DISCOVERY.md` — Phase 2 public attack-surface discovery engine & API
 - `docs/ADD_A_MODEL.md` — how to add/enable/replace an AI model via config, no code changes
 - `docs/MODEL_POLICY.md` — AI model policy, incl. the abliterated-model decision
 - `docs/DEPLOYMENT.md` — deployment, Modal, cost control (< $100/mo target)

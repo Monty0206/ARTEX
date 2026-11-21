@@ -121,6 +121,8 @@ class Asset(Base):
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
     assessment_id: Mapped[str] = mapped_column(ForeignKey("assessments.id"))
+    job_id: Mapped[str | None] = mapped_column(ForeignKey("discovery_jobs.id"), nullable=True)
+    scope_ref: Mapped[str] = mapped_column(String(300), default="")  # authorized scope it maps to
     kind: Mapped[str] = mapped_column(String(64))  # host, endpoint, api, service...
     value: Mapped[str] = mapped_column(String(500))
     attributes: Mapped[dict] = mapped_column(JSON, default=dict)
@@ -138,6 +140,8 @@ class Finding(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
     assessment_id: Mapped[str] = mapped_column(ForeignKey("assessments.id"))
     asset_id: Mapped[str | None] = mapped_column(ForeignKey("assets.id"), nullable=True)
+    job_id: Mapped[str | None] = mapped_column(ForeignKey("discovery_jobs.id"), nullable=True)
+    scope_ref: Mapped[str] = mapped_column(String(300), default="")
     engine: Mapped[str] = mapped_column(String(64))
     title: Mapped[str] = mapped_column(String(300))
     description: Mapped[str] = mapped_column(Text, default="")
@@ -180,6 +184,20 @@ class ModelCall(Base):
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     ok: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class DiscoveryJob(Base):
+    __tablename__ = "discovery_jobs"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    assessment_id: Mapped[str] = mapped_column(ForeignKey("assessments.id"))
+    engine: Mapped[str] = mapped_column(String(64), default="public_surface")
+    status: Mapped[str] = mapped_column(String(32), default="running")  # running|completed|limited|failed
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    stats: Mapped[dict] = mapped_column(JSON, default=dict)
+    note: Mapped[str] = mapped_column(Text, default="")
+    started_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AuditEvent(Base):
