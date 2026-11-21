@@ -37,15 +37,22 @@ New columns (all default to the safe/empty value):
 
 | Column | Type | Default | Meaning |
 |--------|------|---------|---------|
-| `allow_controlled_writes` | bool | **False** | Human grant enabling the controlled-write path. |
+| `operator_id` | str | — | The **single authenticated operator account** that owns this authorization. All approvals/grants/confirmations must match it. |
+| `allow_controlled_writes` | bool | **False** | Operator grant enabling the controlled-write path. |
+| `granted_by` | str | `""` | Operator who set the grant (must equal `operator_id`). |
+| `granted_at` | datetime | null | When the grant was given. |
 | `write_quota` | int | **0** | Max controlled writes permitted for the whole assessment. |
 | `writes_used` | int | 0 | Counter (incremented by the WriteLedger, read by the gate caller). |
 | `test_accounts` | JSON | `[]` | List of **credential reference names** (env-var/vault keys), never secret values. |
 | `test_resource_scope_hash` | str | `""` | SHA-256 of the canonical test-resource allowlist (tamper-evidence). |
+| `cw_confirmation` | JSON | null | **Fresh per-assessment confirmation** required before the first controlled write: `{confirmed_by, confirmed_at, nonce, assessment_id, active}`. `confirmed_by` must equal `operator_id`; not reusable across assessments. |
 
 `AuthorizationRecord` (the runtime value object in `authorization.py`) gains the
-mirror read-only fields: `allow_controlled_writes: bool = False`,
-`write_quota: int = 0`, `writes_used: int = 0`, `test_accounts: tuple[str,...] = ()`.
+mirror read-only fields: `operator_id: str`, `assessment_id: str`,
+`allow_controlled_writes: bool = False`,
+`granted_by: str = ""`, `write_quota: int = 0`, `writes_used: int = 0`,
+`test_accounts: tuple[str,...] = ()`, and `cw_confirmation: ConfirmationRef | None = None`
+(carrying `confirmed_by`, `confirmed_at`, `assessment_id`, `active`).
 
 ### 2.2 `TestEnvironment` (new table + runtime `TestEnvironmentRef`)
 
@@ -60,8 +67,10 @@ production-data protection control (stronger than per-resource labelling).
 | `name` | str | — | Human label (e.g. "staging-eu") |
 | `classification` | str | **`unclassified`** | `non_production` \| `production` \| `unclassified` |
 | `isolated` | bool | **False** | Attested isolated from production systems/data |
-| `approved` | bool | **False** | Human-approved for controlled writes |
-| `approved_by` | str | `""` | Operator who approved it (attribution) |
+| `approved` | bool | **False** | Operator-approved for controlled writes |
+| `approved_by` | str | `""` | Operator who approved it — must equal the authorization's `operator_id` (attribution) |
+| `approved_at` | datetime | null | When the operator approved/classified it |
+| `approval_details` | JSON | `{}` | Operator-supplied approval context (classification rationale, isolation attestation) |
 | `scope_targets` | JSON | `[]` | Hosts/URLs belonging to this environment; **must be a subset of the authorized scope** |
 | `status` | str | `active` | `active` \| `revoked` |
 | `created_at` / `note` | — | — | provenance |
@@ -118,7 +127,9 @@ context (req. 8).
 | `environment_classification` | str | snapshot at write time (`non_production`) |
 | `test_resource_id` | FK | **required** — every write maps to a test resource |
 | `authorization_grant` | bool | `allow_controlled_writes` at write time |
-| `granted_by` / `env_approved_by` | str | operator attribution for the grant and the environment approval |
+| `operator_id` | str | the authorized operator account under which the write occurred |
+| `granted_by` / `env_approved_by` | str | operator attribution for the grant and the environment approval (both == `operator_id`) |
+| `confirmed_by` / `confirmed_at` | str / datetime | the fresh per-assessment confirmation in force at write time |
 | `engine` / `actor` | str | who performed it |
 | `operation` | str | `create` \| `update` \| `cleanup` (no `delete` outside cleanup) |
 | `decision` | str | `allow` \| `deny` (mirrors the gate Decision) |
@@ -188,6 +199,15 @@ authorize(action, auth, scope, test_resources, now):
         deny("mutating action requires 'validated' intensity")
     if not auth.allow_controlled_writes:
         deny("mutating action requires controlled-write authorization")
+    if auth.granted_by != auth.operator_id:
+        deny("mutating action: controlled-write grant not by the authorized operator")
+
+    # (F.0) FRESH PER-ASSESSMENT OPERATOR CONFIRMATION (required before 1st write)
+    c = auth.cw_confirmation
+    if c is None or not c.active \
+            or c.confirmed_by != auth.operator_id \
+            or c.assessment_id != auth.assessment_id:
+        deny("mutating action requires fresh operator confirmation for this assessment")
 
     # (F.1) ENVIRONMENT GATE — re-verified on EVERY write (fail closed)
     env = map_target_to_environment(action.target, test_environments)   # by scope_targets
@@ -199,8 +219,8 @@ authorize(action, auth, scope, test_resources, now):
         deny("mutating action: environment could not be reliably classified")
     if not env.isolated:
         deny("mutating action: environment is not attested isolated")
-    if not env.approved:
-        deny("mutating action: environment is not human-approved for writes")
+    if not env.approved or env.approved_by != auth.operator_id:
+        deny("mutating action: environment not approved by the authorized operator")
 
     # (F.2) SAFETY CLASSIFIER
     if action.operation in DESTRUCTIVE_OPS:            # delete/drop/truncate/...
@@ -233,10 +253,12 @@ authorize(action, auth, scope, test_resources, now):
 ```
 
 `Decision` gains `matched_test_resource`, `matched_environment`, and new `checks`
-keys: `controlled_write_granted`, `intensity_is_validated`,
-`environment_approved`, `environment_isolated`, `environment_non_production`,
-`resource_artex_created`, `resource_in_environment`, `test_resource_in_scope`,
-`reversible_ok`, `not_bulk`, `within_quota`, `credential_isolated`.
+keys: `controlled_write_granted`, `grant_by_operator`,
+`operator_confirmation_fresh`, `intensity_is_validated`, `environment_approved`,
+`environment_approved_by_operator`, `environment_isolated`,
+`environment_non_production`, `resource_artex_created`, `resource_in_environment`,
+`test_resource_in_scope`, `reversible_ok`, `not_bulk`, `within_quota`,
+`credential_isolated`.
 
 `map_target_to_environment` matches `action.target` against each environment's
 `scope_targets` using the **same** deterministic `in_scope` logic, and returns a
@@ -315,7 +337,8 @@ boundary, authorization integrity, evidence integrity.
 |---|--------|---------|
 | T1 | AI proposes an out-of-scope or destructive write | Gate deny-by-default; AI can't set grants; scope + forbidden-ops checks |
 | T2 | Write hits a production system | **Environment gate (F.1)** — writes only against an approved, isolated, `non_production` environment; production is read-only; **plus** ARTEX-created disposable resource in that environment |
-| T3 | Engine/AI self-escalates grants/approval/classification | `allow_controlled_writes`, environment `approved`/`classification`/`isolated`, and test-resource registration are set **only** by a human via the API; no engine/AI write path; recorded + attributed |
+| T3 | Engine/AI self-escalates grants/approval/classification/confirmation | `allow_controlled_writes`, the per-assessment confirmation, and environment `approved`/`classification`/`isolated` are set **only** by the single authenticated operator account via the API; no engine/AI write path; every such field must be attributed to `operator_id` or the gate denies |
+| T17 | Stale/reused confirmation (prior assessment or none) | Gate (F.0) requires a **fresh** confirmation whose `assessment_id` matches and `confirmed_by == operator_id`; missing/mismatched/inactive ⇒ deny. Required before the first controlled write in each assessment |
 | T2b | Production resource mislabelled `disposable` | Irrelevant to the decision — the **environment classification** gate denies writes to production regardless of any per-resource label (req. 6) |
 | T13 | Environment cannot be reliably classified (`unclassified`, or no mapping) | **Fail closed** — deny (req. 7) |
 | T14 | `operator_declared` resource used as a write target | Denied by default policy (F.3); such resources are read-only |
@@ -338,11 +361,15 @@ target must map to a single **approved, isolated, `non_production` TestEnvironme
 (production ⇒ read-only; ambiguous/unclassified ⇒ deny, fail closed); **(b)** the
 write must target an **ARTEX-created, disposable** resource inside that same
 environment; **(c)** reversibility + safety classifier; **(d)** credential
-isolation. The residual trust reduces to a human correctly **approving and
-classifying an environment as isolated/non-production** — a single, auditable,
-attributable decision recorded in the WriteLedger (`environment_id`,
-`env_approved_by`), rather than a per-record judgement. `operator_declared`
-resources are read-only by default policy, removing the weakest prior link.
+isolation. The residual trust reduces to the **single authenticated operator** correctly
+**approving and classifying an environment as isolated/non-production** and
+issuing the **fresh per-assessment confirmation** — all auditable, attributable
+decisions recorded with the operator's identity and timestamp (in the
+Authorization, TestEnvironment, and WriteLedger: `operator_id`, `approved_by`,
+`approved_at`, `granted_by`, `granted_at`, `env_approved_by`). `operator_declared`
+resources are read-only by default policy, removing the weakest prior link. There
+is exactly **one** authorized operator account; no second approver is required.
+AI agents and automated engines can never grant, approve, classify, or confirm.
 
 ---
 
@@ -359,6 +386,9 @@ All new tests live in `tests/test_controlled_validation.py` and
 | Condition | Positive (allow) | Negative (deny) |
 |-----------|------------------|-----------------|
 | grant | `allow_controlled_writes=True` + all else ok → allow | grant False → deny, reason has `"mutating"` |
+| **grant by operator** | `granted_by == operator_id` | `granted_by` ≠ operator / set by engine → deny |
+| **fresh confirmation** | active confirmation, `confirmed_by==operator_id`, `assessment_id` matches → allow | missing / inactive / wrong operator / confirmation from another assessment → deny |
+| **env approved by operator** | `approved_by == operator_id` | approved by a non-operator identity → deny |
 | intensity | intensity `validated` | intensity `safe` with write → deny |
 | **env approved** | `approved=True` + all else ok → allow | `approved=False` → deny |
 | **env isolated** | `isolated=True` | `isolated=False` → deny |
@@ -398,8 +428,9 @@ only the one under test, so a single failing check is provably sufficient to den
 - ✅ every denied write writes an AuditEvent deny (and optional ledger `deny`).
 - ✅ idempotent retry with same `action_id` does not double-count quota.
 - ✅ WriteLedger row records **environment identity** (`environment_id`,
-  `environment_classification`), `test_resource_id`, `authorization_grant`, and
-  operator attribution (`granted_by`, `env_approved_by`) — all populated (req. 8).
+  `environment_classification`), `test_resource_id`, `authorization_grant`,
+  `operator_id`, the confirmation (`confirmed_by`/`confirmed_at`), and operator
+  attribution (`granted_by`, `env_approved_by`) — all populated (req. 8).
 
 ---
 
@@ -441,18 +472,26 @@ only the one under test, so a single failing check is provably sufficient to den
     by `action_id`; document last-writer semantics.
 22. **Authorization expires mid-validation** → next action denied by existing
     expiry check; in-flight write already committed is logged for reversal.
-23. **Operator approves a production environment as non-production** → outside the
-    gate's detection; this is now a **single, auditable, attributable** decision
-    (`env_approved_by` + classification in the ledger), not a per-record judgement
-    (see §5 trust assumption). Recommended compensating control: require a second
-    approver for environment approval (policy/process, out of gate scope).
+23. **No fresh confirmation for the assessment** (or one reused from a prior
+    assessment) → denied at (F.0); the operator must issue a fresh confirmation
+    before the first controlled write in each assessment.
+24. **Grant / approval / confirmation attributed to a non-operator identity**
+    (e.g. an engine or a different account) → denied (must equal `operator_id`).
+25. **Operator approves a production environment as non-production** → outside the
+    gate's detection; this is a **single, auditable, attributable** operator
+    decision (`operator_id` + `approved_by` + `approved_at` + classification,
+    recorded in the ledger), not a per-record judgement (see §5 trust
+    assumption). Single-operator model — no second approver is required.
 
 ---
 
 ## 8. Rollout (post-approval, incremental — each step independently tested)
 
-1. Data model: `TestEnvironment`, `TestResource`, `WriteLedger`, Authorization +
-   Evidence columns (+ migration note; Alembic tracked separately).
+1. Data model: `TestEnvironment`, `TestResource`, `WriteLedger`, Authorization
+   (operator_id, grant + `granted_by`/`granted_at`, `cw_confirmation`) + Evidence
+   columns (+ migration note; Alembic tracked separately). A single authenticated
+   operator account is the only principal permitted to set approvals, grants,
+   classifications, and the per-assessment confirmation.
 2. `Action`/`AuthorizationRecord` field additions (defaults preserve behaviour).
 3. `authorize()` mutating branch + `test_resources`/`test_environments` params
    (golden-compare to prove non-mutating path unchanged).

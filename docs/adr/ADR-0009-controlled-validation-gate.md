@@ -31,31 +31,42 @@ allowlist. A mutating action is authorized **only if every** condition holds:
 1. All existing gate checks pass unchanged — in scope, intensity ≤ grant, auth
    active/unexpired, intensity not forbidden.
 2. `action.intensity == "validated"` (exactly — not merely ≤).
-3. The Authorization record carries an explicit human grant
-   **`allow_controlled_writes == True`** (new field, default **False**).
-4. **The target maps to an approved, isolated, NON-PRODUCTION `TestEnvironment`.**
-   The environment must be `approved == True`, `isolated == True`, and
+3. The Authorization record carries an explicit grant
+   **`allow_controlled_writes == True`** (new field, default **False**), set by
+   **the single authenticated operator account**, recorded with the operator's
+   identity and a timestamp (`granted_by == operator_id`, `granted_at`).
+4. **A fresh, per-assessment controlled-write confirmation exists**, created by
+   the operator for *this* assessment (`confirmed_by == operator_id`,
+   `confirmed_at`, `assessment_id` match, `active`). This is required **before
+   the first controlled write in each assessment** and is not reusable across
+   assessments.
+5. **The target maps to an approved, isolated, NON-PRODUCTION `TestEnvironment`,**
+   approved by the operator. The environment must be `approved == True`
+   (`approved_by == operator_id`, `approved_at` recorded), `isolated == True`, and
    `classification == "non_production"`. A **production** environment is
    **read-only** — writes are denied even if the resource is labelled disposable.
    If the environment **cannot be reliably classified** (unclassified, or the
    target maps to no approved environment), the write is **denied** (fail closed).
-5. `action.test_resource_id` resolves to an **active, disposable** `TestResource`
+6. `action.test_resource_id` resolves to an **active, disposable** `TestResource`
    with **`origin == "artex_created"`** (default policy — `operator_declared`
    resources are **not** eligible write targets), belonging to that same approved
    environment, whose `scope_target` is **in target scope**.
-6. The action is **reversible** and passes the deterministic safety classifier
+7. The action is **reversible** and passes the deterministic safety classifier
    (no delete/drop/truncate outside cleanup; `write_batch_size ≤ 1`; within
    `write_quota`).
-7. `action.credential_ref` is one of the Authorization's **authorized test
+8. `action.credential_ref` is one of the Authorization's **authorized test
    accounts** (credential isolation).
 
-The environment and test-resource scope are **re-verified on every write** (the
-gate is stateless and called before each action — no caching, no trust carried
-between actions). The gate stays **pure, deterministic, side-effect-free, and
-deny-by-default**. AI (ASRI) may *propose* a validation action but has no path to
-set any grant, approve an environment, or classify it — those are written only by
-a human principal through the API. Non-mutating actions follow the **identical**
-path they do today, so Phase 1/2 behaviour is byte-for-byte unchanged.
+The operator confirmation, environment approval, classification, isolation, and
+test-resource scope are **re-verified on every write** (the gate is stateless and
+called before each action — no caching, no trust carried between actions). The
+gate stays **pure, deterministic, side-effect-free, and deny-by-default**.
+Environment approval, classification, isolation, the controlled-write grant, and
+the per-assessment confirmation are set **only** by the single authenticated
+operator account through the API; **AI agents and automated engines can never
+grant or modify them**. ASRI may only *propose* a validation action. Non-mutating
+actions follow the **identical** path they do today, so Phase 1/2 behaviour is
+byte-for-byte unchanged.
 
 ## Consequences
 
