@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     budget_monthly_usd: float = 100.0
     budget_per_assessment_usd: float = 20.0
 
+    # Operator authentication (single designated operator; see docs/SECURITY.md).
+    # Bootstrap seeding: if both are set and no operator exists, one is created.
+    operator_username: str | None = None
+    operator_password: str | None = None            # bootstrap only; rotate after first login
+    session_ttl_minutes: int = 720                  # server-side session lifetime
+
 
 @lru_cache
 def get_settings() -> Settings:

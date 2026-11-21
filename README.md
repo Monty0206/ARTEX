@@ -31,12 +31,16 @@ sensitive files) over an injectable probe backend, every probe gated by the
 authorization core, rate-limited, audited, evidence-recorded, and ASRI-analyzed.
 See `docs/DISCOVERY.md`.
 
-**Phase 5 (Controlled-validation gate + evidence)** core is implemented and
-tested: the authorization gate now supports operator-granted controlled writes
-against approved, isolated, non-production test environments only (production is
-read-only; fail-closed on ambiguity), with deterministic evidence redaction and a
-write ledger. See `docs/adr/ADR-0009-controlled-validation-gate.md`,
-`docs/PHASE5_SPEC.md`.
+**Phase 5 (Controlled-validation gate + evidence)** is implemented and tested,
+including the security-hardening layer: **server-side operator authentication**
+(single designated operator; identity derived server-side, fail-closed),
+**secured operator REST endpoints**, and **Alembic migrations** (clean install +
+existing-DB upgrade + rollback). The gate supports operator-granted controlled
+writes against approved, isolated, non-production test environments only
+(production is read-only; fail-closed on ambiguity), with deterministic evidence
+redaction and a write ledger. See `docs/SECURITY.md`,
+`docs/adr/ADR-0009-controlled-validation-gate.md`, `docs/PHASE5_SPEC.md`,
+`docs/MIGRATIONS.md`.
 
 Later phases (private-API intelligence, entry-point graph, reporting, retesting,
 dashboard) are scaffolded with documented interfaces and built out
@@ -56,6 +60,8 @@ uvicorn artex.main:app --reload
 ## Key documents
 
 - `docs/ARCHITECTURE.md` — system architecture and module boundaries
+- `docs/SECURITY.md` — operator authentication model + privileged-endpoint controls
+- `docs/MIGRATIONS.md` — Alembic migrations, upgrade and backup/rollback procedures
 - `docs/DISCOVERY.md` — Phase 2 public attack-surface discovery engine & API
 - `docs/ADD_A_MODEL.md` — how to add/enable/replace an AI model via config, no code changes
 - `docs/MODEL_POLICY.md` — AI model policy, incl. the abliterated-model decision

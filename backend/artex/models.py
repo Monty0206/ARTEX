@@ -278,6 +278,36 @@ class DiscoveryJob(Base):
     finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class OperatorAccount(Base):
+    """A server-side account. Only `is_operator` accounts hold privileged rights.
+
+    Passwords are stored as PBKDF2 hash + per-account salt; never plaintext.
+    """
+    __tablename__ = "operator_accounts"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    username: Mapped[str] = mapped_column(String(200), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(256))
+    password_salt: Mapped[str] = mapped_column(String(64))
+    is_operator: Mapped[bool] = mapped_column(Integer, default=0)
+    active: Mapped[bool] = mapped_column(Integer, default=1)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class OperatorSession(Base):
+    """Server-side session. The raw token is returned to the client once; only
+    its SHA-256 hash is stored, so a DB leak does not expose live tokens."""
+    __tablename__ = "operator_sessions"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    operator_id: Mapped[str] = mapped_column(ForeignKey("operator_accounts.id"))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked: Mapped[bool] = mapped_column(Integer, default=0)
+
+
 class AuditEvent(Base):
     __tablename__ = "audit_events"
 

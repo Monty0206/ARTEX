@@ -45,8 +45,12 @@
 | `artex.db` | SQLAlchemy engine/session. SQLite for dev/test, Postgres for prod. |
 | `artex.models` | ORM: Assessment, Authorization, Target, Asset, Finding, Evidence, AuditEvent, ModelCall. |
 | `artex.schemas` | Pydantic request/response models. |
-| `artex.authorization` | **Deterministic scope & authorization enforcement.** The safety core. |
+| `artex.authorization` | **Deterministic scope & authorization enforcement.** The safety core (incl. the ADR-0009 controlled-write gate). |
 | `artex.audit` | Append-only audit logging. |
+| `artex.auth` | **Operator authentication** — server-side sessions, PBKDF2 passwords, `require_operator` dependency (fail-closed). |
+| `artex.evidence.redaction` | Deterministic redaction of secrets/PII before evidence is persisted. |
+| `artex.engines.validation` | Controlled-write service: re-validates every write via the gate, writes the ledger, captures redacted evidence. |
+| `artex.api.operator` | Operator-only REST endpoints (environments, resources, grant, confirm); identity derived server-side. |
 | `artex.ai.providers` | Provider interface + Offline/Claude/Modal implementations. |
 | `artex.ai.router` | Task→model routing, failure/timeout handling, usage capture. |
 | `artex.ai.asri` | Cross-model comparison: agreement/disagreement/assumptions/gaps. |

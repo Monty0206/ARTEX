@@ -50,12 +50,14 @@ Legend: ✅ done · 🟡 scaffolded (interface + partial impl) · ⬜ not starte
 - ✅ Deterministic redaction (headers/body/URL/patterns) + integrity hash + provenance
 - ✅ `WriteLedger` records env identity, resource, grant, operator attribution, confirmation
 - ✅ Data model: TestEnvironment, TestResource, WriteLedger, Authorization + Evidence columns
-- ✅ 46 new tests (positive + negative per condition; self-grant, confirmation reuse,
-  production write, out-of-resource write); all 100 tests pass
-- ⬜ Operator **authentication** binding (no login/session system yet — grants set via data layer)
-- ⬜ REST API endpoints for operator actions (approve env, register resource, grant, confirm, write)
+- ✅ 46 gate/redaction/service tests (positive + negative per condition)
+- ✅ **Operator authentication** — server-side sessions, PBKDF2, `require_operator` (fail-closed)
+- ✅ **Secured operator REST endpoints** (login/logout/me; create/approve env; register resource;
+  grant; confirm) — identity server-side, inputs validated, override fields rejected, audited
+- ✅ **Alembic migrations** (baseline + Phase 5); clean install + existing-DB upgrade + rollback tested
+- ✅ Security regression tests (unauth, spoofing, another identity, no-session, expired/revoked,
+  tampering, valid operator, production-read-only) — all **116 tests pass**
 - ⬜ Engine D/E/F: generate write *proposals* from findings; OWASP API Top 10 deterministic checks
-- ⬜ DB migrations (Alembic) for the new tables/columns
 
 ## Phase 6 — AI Orchestration (ASRI)
 
