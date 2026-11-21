@@ -59,9 +59,23 @@ Legend: ✅ done · 🟡 scaffolded (interface + partial impl) · ⬜ not starte
   tampering, valid operator, production-read-only) — all **116 tests pass**
 - ⬜ Engine D/E/F: generate write *proposals* from findings; OWASP API Top 10 deterministic checks
 
-## Phase 6 — AI Orchestration (ASRI)
+## Phase 6 — Unauthorized-Exposure Detection & Demonstration  ✅ IMPLEMENTED
+- ✅ Static source-to-handler access-control analyzer (ast; FastAPI/Flask) with exact file:line
+- ✅ Deterministic checks: missing auth, unauthorized write, unprotected admin, BFLA, BOLA/IDOR,
+  mass assignment, excessive data exposure (keyed on missing controls, not privacy)
+- ✅ Classification: source_weakness / runtime_confirmed / potential / protected (never conflated)
+- ✅ Exposure-path reconstruction (entry→route→auth→authz→controller→service→db→data) + break point
+- ✅ Runtime verification with personas (anon/user_a/user_b/admin), read-only default, redacted evidence
+- ✅ Writes routed through the Phase 5 gate (HttpWriteExecutor + ControlledWriteService) — no bypass
+- ✅ 7-point "how access occurs" explanation (inference vs verified)
+- ✅ Company demonstration report: JSON + sanitized self-contained HTML (before/after, integrity hashes)
+- ✅ Operator-gated API (analyze / report / report.html); audited; inputs validated
+- ✅ 13 tests (file:line, exposure paths, personas, redaction, confidence upgrade, before/after,
+  gate-preserved writes, report + API) — all **129 tests pass**. See `docs/ACCESS_CONTROL.md`.
+- 🟡 Live runtime-verification REST driver for real targets (engine/service ready; synthetic in tests)
+- ⬜ More framework analyzers (Express/Django/Spring); automated source-patch generation; Next.js UI
 
-## Phase 6 — AI Orchestration (ASRI)
+## ASRI AI Orchestration (implemented in Phase 1)
 - ✅ Provider interface + Offline/Claude/Modal/OpenAI-compatible providers
 - ✅ **Config-driven model registry** (register/enable/disable/replace via JSON or runtime)
 - ✅ **Provider factory** (credentials referenced by env-var name, never stored)

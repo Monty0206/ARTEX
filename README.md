@@ -42,7 +42,15 @@ redaction and a write ledger. See `docs/SECURITY.md`,
 `docs/adr/ADR-0009-controlled-validation-gate.md`, `docs/PHASE5_SPEC.md`,
 `docs/MIGRATIONS.md`.
 
-Later phases (private-API intelligence, entry-point graph, reporting, retesting,
+**Phase 6 (Unauthorized-exposure detection)** is implemented and tested: real
+source-to-handler access-control analysis (AST, FastAPI/Flask) detecting missing
+auth, BFLA, BOLA/IDOR, mass assignment and excessive exposure with exact
+file:line; exposure-path reconstruction; runtime verification with controlled
+personas (read-only by default, writes still through the Phase 5 gate); and a
+sanitized company demonstration report (JSON + HTML). See
+`docs/ACCESS_CONTROL.md`.
+
+Later phases (private-API intelligence, entry-point graph, retesting, Next.js
 dashboard) are scaffolded with documented interfaces and built out
 incrementally. See `docs/CHECKLIST.md`.
 
@@ -60,6 +68,7 @@ uvicorn artex.main:app --reload
 ## Key documents
 
 - `docs/ARCHITECTURE.md` — system architecture and module boundaries
+- `docs/ACCESS_CONTROL.md` — Phase 6 unauthorized-exposure detection & demonstration
 - `docs/SECURITY.md` — operator authentication model + privileged-endpoint controls
 - `docs/MIGRATIONS.md` — Alembic migrations, upgrade and backup/rollback procedures
 - `docs/DISCOVERY.md` — Phase 2 public attack-surface discovery engine & API

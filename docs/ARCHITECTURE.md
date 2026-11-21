@@ -50,6 +50,8 @@
 | `artex.auth` | **Operator authentication** — server-side sessions, PBKDF2 passwords, `require_operator` dependency (fail-closed). |
 | `artex.evidence.redaction` | Deterministic redaction of secrets/PII before evidence is persisted. |
 | `artex.engines.validation` | Controlled-write service: re-validates every write via the gate, writes the ledger, captures redacted evidence. |
+| `artex.engines.accesscontrol` | Phase 6: static (AST) source-to-handler access-control analysis, deterministic checks (BFLA/BOLA/missing-auth/…), exposure-path reconstruction, runtime persona verification, and the demonstration report. |
+| `artex.api.accesscontrol` | Operator-gated access-control analysis + demonstration-report endpoints. |
 | `artex.api.operator` | Operator-only REST endpoints (environments, resources, grant, confirm); identity derived server-side. |
 | `artex.ai.providers` | Provider interface + Offline/Claude/Modal implementations. |
 | `artex.ai.router` | Task→model routing, failure/timeout handling, usage capture. |
