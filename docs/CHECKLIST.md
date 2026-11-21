@@ -1,0 +1,60 @@
+# ARTEX Implementation Checklist
+
+Legend: ✅ done · 🟡 scaffolded (interface + partial impl) · ⬜ not started
+
+## Phase 1 — Foundation
+- ✅ Repo structure
+- ✅ Architecture docs (ARCHITECTURE, MODEL_POLICY, DEPLOYMENT, DECISIONS)
+- ✅ Backend config (env-var based, no hardcoded secrets)
+- ✅ DB models (Assessment, Authorization, Target, Asset, Finding, Evidence, AuditEvent, ModelCall)
+- ✅ Pydantic schemas
+- ✅ **Deterministic authorization & scope-enforcement core**
+- ✅ Audit logging
+- ✅ FastAPI app (health, assessments, scope, ai, findings routers)
+- ✅ Test suite (authorization, ASRI, API)
+
+## Phase 2 — Public Surface Discovery (Engine A)
+- 🟡 Engine interface + `PublicSurfaceEngine` skeleton
+- ⬜ Subdomain / DNS enumeration (scope-bound)
+- ⬜ HTTP fingerprinting, JS asset + source-map analysis
+- ⬜ Classification: discovered/reachable/exposed/vulnerable/unknown
+
+## Phase 3 — Private API Intelligence (Engine B)
+- 🟡 Engine interface + `PrivateApiEngine` skeleton
+- ⬜ Source-repo route extraction (tree-sitter)
+- ⬜ OpenAPI / GraphQL / WebSocket inventory
+- ⬜ Architectural inventory w/ provenance (verified vs inferred)
+
+## Phase 4 — Entry-Point & Architecture (Engine C)
+- 🟡 Engine interface + `EntryPointEngine` skeleton
+- ⬜ Attack-path graph (public → intermediate → private → protected)
+
+## Phase 5 — AuthN/AuthZ + Vulnerability + Exposure (Engines D, E, F)
+- 🟡 Engine interfaces + skeletons
+- ⬜ Controlled validation with authorized test accounts + synthetic data
+- ⬜ OWASP API Top 10 deterministic checks + evidence capture
+
+## Phase 6 — AI Orchestration (ASRI)
+- ✅ Provider interface + Offline/Claude/Modal providers
+- ✅ Model router (routing, failure/timeout handling, usage capture)
+- ✅ Cross-model comparison (agreement/disagreement/assumptions/gaps/tests)
+- ✅ Role prompts (authorized-security framing)
+- 🟡 Benchmark suite (interface + offline harness; real datasets pending)
+- ⬜ Modal deployment files wired to live GPUs
+
+## Phase 7 — Evidence, Reporting, Remediation (Engine G)
+- 🟡 Evidence model + remediation engine skeleton
+- ⬜ Executive + Technical report generation
+- ⬜ Proposed patches (human review)
+
+## Phase 8 — Retesting, Hardening, Deploy (Engine H)
+- 🟡 Retest engine skeleton
+- ⬜ Before/after comparison, regression detection
+- ⬜ Security hardening, CI, structured logging in prod
+
+## Dashboard (frontend)
+- ⬜ Next.js scaffold
+- ⬜ Overview, Assessments, Assets, Exposure map, Private API inventory
+- ⬜ Attack-path graph, Findings, Evidence viewer, Remediation, Retest
+- ⬜ AI Model Intelligence page (models, GPU, routing, benchmarks, agreement)
+- ⬜ Usage / GPU cost monitoring, Audit history

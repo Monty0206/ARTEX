@@ -1,2 +1,56 @@
-# ARTEX
-AI-powered application security intelligence and authorised penetration-testing platform.
+# ARTEX — AI Security Research Intelligence Platform
+
+ARTEX is an **authorized** application-security assessment platform that combines
+deterministic security tooling with a multi-model AI reasoning layer (ASRI —
+ARTEX Security Research Intelligence).
+
+> **Authorized use only.** ARTEX is built for security assessments you are
+> explicitly permitted to run. Every assessment is bound to an auditable
+> authorization record and a target allowlist. The execution engine enforces
+> scope and safety deterministically — no AI model can widen scope, bypass
+> authorization, or trigger a test outside the approved target set.
+
+## Status
+
+Phase 1 (foundation) is implemented and tested:
+
+- FastAPI backend with config, DB models, and schemas
+- **Deterministic authorization & scope-enforcement core** (`artex.authorization`)
+- **ASRI multi-model layer**: provider interface, model router, and the
+  cross-model comparison engine (agreement / disagreement / unsupported
+  assumptions / missing evidence / additional tests)
+- Pluggable AI providers (Claude API, Modal-hosted open-weight models) with a
+  deterministic offline provider so the system runs and is testable with **no**
+  external credentials
+- Test suite (`backend/tests`)
+
+Later phases (discovery engines, entry-point graph, controlled validation,
+reporting, retesting, dashboard) are scaffolded with documented interfaces and
+built out incrementally. See `docs/CHECKLIST.md`.
+
+## Quickstart (backend, no credentials needed)
+
+```bash
+cd backend
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+pytest -q                 # runs against SQLite + offline AI provider
+uvicorn artex.main:app --reload
+# open http://127.0.0.1:8000/docs
+```
+
+## Key documents
+
+- `docs/ARCHITECTURE.md` — system architecture and module boundaries
+- `docs/MODEL_POLICY.md` — AI model policy, incl. the abliterated-model decision
+- `docs/DEPLOYMENT.md` — deployment, Modal, cost control (< $100/mo target)
+- `docs/CHECKLIST.md` — phase-by-phase implementation checklist
+- `docs/DECISIONS.md` — architectural decision log
+
+## Safety posture (summary)
+
+- Authorization record required before any assessment can run.
+- Target allowlist (domains / IPs / CIDRs) enforced deterministically.
+- AI models **propose**; the deterministic engine **decides** and **executes**.
+- No destructive actions, no real customer-data extraction, synthetic test data only.
+- Full audit logging and evidence integrity.

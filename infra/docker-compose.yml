@@ -1,0 +1,21 @@
+# Local dev dependencies for ARTEX: Postgres (pgvector) + Redis.
+# The backend also runs fine against SQLite with no containers (default).
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: artex
+      POSTGRES_PASSWORD: artex
+      POSTGRES_DB: artex
+    ports:
+      - "5432:5432"
+    volumes:
+      - artex_pg:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+
+volumes:
+  artex_pg:
