@@ -24,29 +24,38 @@ while only read-only discovery existed. Phase 5 introduces authorized
 
 ## Decision
 
-Replace "mutation is never allowed" with **mutation allow-by-exception**: a
-second deny-by-default allowlist layered on top of the existing scope allowlist.
-A mutating action is authorized **only if every** condition holds:
+Replace "mutation is never allowed" with **mutation allow-by-exception**:
+additional deny-by-default allowlists layered on top of the existing scope
+allowlist. A mutating action is authorized **only if every** condition holds:
 
 1. All existing gate checks pass unchanged — in scope, intensity ≤ grant, auth
    active/unexpired, intensity not forbidden.
 2. `action.intensity == "validated"` (exactly — not merely ≤).
 3. The Authorization record carries an explicit human grant
    **`allow_controlled_writes == True`** (new field, default **False**).
-4. `action.test_resource_id` resolves to an **active, disposable** `TestResource`
-   on the assessment's **test-resource allowlist**, whose identifier is itself
-   **in target scope**.
-5. The action is **reversible** and passes the deterministic safety classifier
+4. **The target maps to an approved, isolated, NON-PRODUCTION `TestEnvironment`.**
+   The environment must be `approved == True`, `isolated == True`, and
+   `classification == "non_production"`. A **production** environment is
+   **read-only** — writes are denied even if the resource is labelled disposable.
+   If the environment **cannot be reliably classified** (unclassified, or the
+   target maps to no approved environment), the write is **denied** (fail closed).
+5. `action.test_resource_id` resolves to an **active, disposable** `TestResource`
+   with **`origin == "artex_created"`** (default policy — `operator_declared`
+   resources are **not** eligible write targets), belonging to that same approved
+   environment, whose `scope_target` is **in target scope**.
+6. The action is **reversible** and passes the deterministic safety classifier
    (no delete/drop/truncate outside cleanup; `write_batch_size ≤ 1`; within
    `write_quota`).
-6. `action.credential_ref` is one of the Authorization's **authorized test
+7. `action.credential_ref` is one of the Authorization's **authorized test
    accounts** (credential isolation).
 
-The gate stays **pure, deterministic, side-effect-free, and deny-by-default**.
-AI (ASRI) may *propose* a validation action but has no path to set any grant —
-grants are written only by a human principal through the authorize API.
-Non-mutating actions follow the **identical** path they do today, so Phase 1/2
-behaviour is byte-for-byte unchanged.
+The environment and test-resource scope are **re-verified on every write** (the
+gate is stateless and called before each action — no caching, no trust carried
+between actions). The gate stays **pure, deterministic, side-effect-free, and
+deny-by-default**. AI (ASRI) may *propose* a validation action but has no path to
+set any grant, approve an environment, or classify it — those are written only by
+a human principal through the API. Non-mutating actions follow the **identical**
+path they do today, so Phase 1/2 behaviour is byte-for-byte unchanged.
 
 ## Consequences
 
@@ -63,11 +72,13 @@ behaviour is byte-for-byte unchanged.
   evidence fields, and a redaction pipeline.
 - `authorize()` grows a second branch; more test surface (positive + negative
   per condition).
-- ARTEX cannot *intrinsically* tell a "production" record from a "test" record;
-  the guarantee that production data is never modified rests on the
-  **test-resource allowlist** (human-attested disposable/synthetic resources +
-  ARTEX-created resources) plus reversibility. This trust assumption is stated
-  explicitly in the threat model.
+- Writes are confined to **ARTEX-created disposable resources inside an
+  approved, isolated, non-production environment**. Production targets are
+  read-only **by environment classification**, independent of any per-resource
+  label. Ambiguous/unclassified environments **fail closed** (deny). The residual
+  trust is the human **approval + isolation + non-production classification of
+  the environment**, which is recorded in the WriteLedger and fully attributable.
+  `operator_declared` resources are read-only under the default policy.
 
 **Compatibility invariant (must hold)**
 - An ungranted mutating action (default authorization, no test resource) must

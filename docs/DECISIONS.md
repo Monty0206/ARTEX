@@ -44,10 +44,12 @@ unchanged.
 ## ADR-0009 — Controlled-validation authorization gate (Phase 5) — PROPOSED
 **Status:** proposed, awaiting approval (no code written; `authorization.py`
 unmodified). **Decision:** replace the blanket mutating-action denial with
-mutation *allow-by-exception* — a second deny-by-default allowlist (explicit
-human `allow_controlled_writes` grant + disposable test-resource allowlist +
+mutation *allow-by-exception* — additional deny-by-default gates (explicit human
+`allow_controlled_writes` grant + an approved, isolated, **non-production
+TestEnvironment** + an ARTEX-created disposable test resource in it +
 reversibility/safety classifier + test-credential isolation) layered on top of
-the unchanged scope and intensity controls. Adds evidence capture with
+the unchanged scope and intensity controls. Production environments are
+read-only by classification; ambiguous/unclassified environments fail closed. Adds evidence capture with
 deterministic redaction, integrity hashes, provenance, and a write ledger.
 Non-mutating actions keep the exact current path, so Phase 1/2 behaviour and all
 54 existing tests are unchanged. **Full ADR:**
