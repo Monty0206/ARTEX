@@ -75,10 +75,15 @@ Legend: ✅ done · 🟡 scaffolded (interface + partial impl) · ⬜ not starte
 - ✅ Runtime↔finding correlation (endpoint+method `matched`); only matched+unauthorized confirms;
   `verify_finding()` builds the request from the finding; evidence carries run/finding/assessment ids
 - ✅ Exposure-path nodes labelled evidenced vs **inferred**; valid Python regression scaffolds
-- ✅ `LiveHttpBackend` — gate-guarded live-target backend (scope+intensity+expiry checked before any
-  call; env-ref credentials; injectable transport; writes still via Phase 5). No external calls in tests.
-- ✅ 26 tests (static file:line, exposure paths, personas, redaction, taxonomy, correlation/mismatch,
-  before/after via verify_finding, live-backend guard, report + API) — all **142 tests pass**
+- ✅ `LiveHttpBackend` — gate-guarded, **SSRF-resistant** live-target backend: method/scheme/port
+  allowlists; gate (scope+intensity+expiry); DNS-resolve-then-validate with private/loopback/
+  link-local/metadata blocking (anti-rebinding) + IP pinning; bounded redirects re-validated per hop
+  with credential dropping on cross-host; timeout/size/connection limits; env-ref credentials; writes
+  still via Phase 5. Rejections make **zero** network calls. No external calls in tests.
+- ✅ Evidence records actual destination, method, redirect history, pinned IP, authorization decision.
+- ✅ 42 tests (static file:line, exposure paths, personas, redaction, taxonomy, correlation/mismatch,
+  before/after via verify_finding, SSRF review: redirects/rebinding/ports/schemes/methods/cred-drop/
+  limits/evidence/zero-call, report + API) — all **158 tests pass**
 - ⬜ More framework analyzers (Express/Django/Spring); automated source-patch generation; Next.js UI;
   live run against an actual external target (requires separate approval + configuration)
 

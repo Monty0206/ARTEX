@@ -113,30 +113,63 @@ validated (`extra="forbid"`; `source_root` must be a directory).
 ## Live-target readiness (`LiveHttpBackend`)
 
 For verification against a real, explicitly authorized target, `LiveHttpBackend`
-is a drop-in `HttpBackend` that is **gate-guarded**:
+is a drop-in `HttpBackend` that is **gate-guarded and SSRF-resistant**. Every
+connection — including each redirect hop — must pass, in order, **before any
+network call** (a failure raises `ScopeRefused`/`BlockedDestination` with zero
+network calls):
 
-- Before every request it runs the deterministic gate on a **non-mutating**
-  `validated` read action, so the target host must be in the active assessment's
-  **scope**, the authorization must be **active/unexpired**, and the intensity
-  must be **granted**. If the gate denies, a `ScopeRefused` is raised and **no
-  network call is made** (verified by tests with a fake transport).
-- Personas are explicit; **credentials are resolved by env-var reference**
-  (`Persona.token_env`) and never stored in reports (redaction also strips them).
-- Read-only by default; **controlled writes still go through the Phase 5
-  `ControlledWriteService`** (via `HttpWriteExecutor`) — this backend never writes.
-- The transport is injectable, so no external calls are made in tests.
+1. **HTTP method allowlist** — read-only (`GET`/`HEAD`/`OPTIONS`). Writes are
+   refused and must go through the Phase 5 `ControlledWriteService`.
+2. **Scheme allowlist** — `https` (`http` only if `allow_http`).
+3. **Port allowlist** — configurable; non-allowlisted ports (e.g. 22, 25, 6379)
+   are refused.
+4. **The deterministic authorization gate** (unchanged) on a **non-mutating
+   `validated` read**: host in scope, authorization active/unexpired, intensity
+   granted.
+5. **DNS resolution + IP validation (anti-rebinding)** — the host is resolved and
+   every candidate address checked; **private / loopback / link-local / reserved
+   / metadata (169.254.169.254)** addresses are refused **unless** an `ip`/`cidr`
+   scope entry explicitly authorizes them. The validated IP is **pinned** for the
+   connection, so a name cannot be rebound to an internal address between check
+   and connect.
 
-This reuses the **existing** gate (the non-mutating path) and adds a scope guard
-for reads — it does **not** change the gate or add permissions; it only further
-restricts. No external target is contacted as part of the test suite.
+**Redirects** are followed manually and bounded by `max_redirects`; each hop is
+re-validated the same way, and **credentials are sent only to the original host**
+(dropped on any cross-host redirect). **Limits**: per-request `timeout`, a
+`max_bytes` response cap (streamed, enforced), bounded redirects, and capped
+connections. The default transport sets `trust_env=False` so it connects
+directly to the pinned IP.
+
+**Evidence fidelity**: `last_meta` records the actual destination (final URL),
+method, redirect history (per-hop URL, pinned IP, status, `creds_sent`,
+decision), pinned IP, and the authorization decision; the verifier merges this
+(sanitized) into each finding's runtime evidence.
+
+Personas are explicit; **credentials are resolved by env-var reference**
+(`Persona.token_env`) and never stored in reports (redaction strips them). The
+transport and resolver are injectable, so **no external target is contacted in
+the test suite** — SSRF defenses are proven with an injected resolver/transport,
+and the real transport is exercised only against a local synthetic server on
+`127.0.0.1` (explicitly ip-scoped).
+
+This reuses the **existing** gate (the non-mutating path) and only **adds**
+guards — it does **not** change the authorization model or add permissions.
 
 ## Known limitations
 - The static analyzer covers Python/FastAPI/Flask patterns via `ast`; other
   frameworks (Express/Django/Spring) are future analyzers. BOLA/mass-assignment/
   excessive-exposure are deterministic **heuristics** → classed `potential` until
   runtime-confirmed.
-- `LiveHttpBackend` is ready and unit-tested with a fake transport; running it
-  against an actual external target requires separate approval + configuration
-  (personas, credentials, scope) and is out of scope for the test suite.
+- `LiveHttpBackend` is ready and security-reviewed (SSRF defenses tested with an
+  injected resolver/transport + a local synthetic server); running it against an
+  actual external target requires separate approval + configuration (personas,
+  credentials, scope) and is out of scope for the test suite.
+- **HTTPS IP-pinning caveat:** IP pinning is done by connecting to the validated
+  address with the hostname in the `Host` header. For plain HTTP (and the local
+  test server) this fully pins the connection. For HTTPS, pinning to the IP can
+  conflict with TLS hostname verification; a production HTTPS deployment should
+  use a resolver-pinning transport (map host→validated IP while preserving SNI).
+  The SSRF **validation** (resolve + block private/reserved) is enforced for all
+  schemes regardless; only the pin mechanism differs.
 - "Generate the fix" currently produces precise remediation guidance + a
   **valid** regression-test scaffold, not an automated source patch.

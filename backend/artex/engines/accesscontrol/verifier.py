@@ -16,8 +16,30 @@ import os
 from dataclasses import dataclass, field
 from typing import Callable, Protocol
 
-from ...authorization import Action, AuthorizationRecord, ScopeEntry, authorize
-from ...evidence.redaction import capture_and_redact
+from ...authorization import Action, AuthorizationRecord, ScopeEntry, authorize, in_scope
+from ...evidence.redaction import capture_and_redact, redact_url
+
+
+def _attach_destination_meta(evidence: dict, backend) -> dict:
+    """Merge the live backend's connection metadata (actual destination, method,
+    redirect history, pinned IPs, authorization decision) into the evidence, with
+    URLs sanitized. No-op for backends without `last_meta` (e.g. synthetic)."""
+    meta = getattr(backend, "last_meta", None)
+    if not meta:
+        return evidence
+    evidence["destination"] = {
+        "method": meta.get("method"),
+        "final_url": redact_url(str(meta.get("final_url", ""))),
+        "pinned_ip": meta.get("pinned_ip"),
+        "authorization_decision": meta.get("authorization_decision"),
+        "redirect_history": [
+            {"url": redact_url(str(h.get("url", ""))), "pinned_ip": h.get("pinned_ip"),
+             "status": h.get("status"), "creds_sent": h.get("creds_sent"),
+             "decision": h.get("decision")}
+            for h in meta.get("redirect_history", [])
+        ],
+    }
+    return evidence
 
 
 @dataclass
@@ -79,6 +101,7 @@ def _record(backend: HttpBackend, scenario: str, persona: Persona, method: str, 
          "headers": {"Authorization": f"Bearer {persona.resolved_token}"} if persona.resolved_token else {}},
         {"status": status, "headers": headers, "body": body},
     )
+    _attach_destination_meta(evidence, backend)
     return VerificationResult(
         scenario=scenario, persona=persona.name, method=method, url=url, status=status,
         unauthorized_access=unauthorized_when(status, body), evidence=evidence, note=note,
@@ -120,6 +143,7 @@ class AccessControlVerifier:
             {"method": method, "url": url,
              "headers": {"Authorization": f"Bearer {persona.resolved_token}"} if persona.resolved_token else {}},
             {"status": status, "headers": headers, "body": body})
+        _attach_destination_meta(ev, self.backend)
         return VerificationResult(
             "excessive_exposure", persona.name, method, url, status,
             unauthorized_access=bool(leaked and 200 <= status < 300),
@@ -138,49 +162,199 @@ class ScopeRefused(RuntimeError):
     network call is made."""
 
 
-class LiveHttpBackend:
-    """Gate-guarded live HTTP backend for runtime verification against a real,
-    explicitly authorized target.
+class BlockedDestination(ScopeRefused):
+    """Raised for an SSRF-class block (scheme/port/method/private-IP/redirect)
+    before any network call is made. Subclasses ScopeRefused so callers that
+    catch ScopeRefused still handle it."""
 
-    Before every request it runs the deterministic authorization gate on a
-    NON-MUTATING read action (`intensity="validated"`), so the target host must be
-    in the active assessment's scope, the authorization must be active/unexpired,
-    and the intensity must be granted. If the gate denies, NO network call is
-    made (ScopeRefused). Read-only by default; controlled writes continue through
-    the Phase 5 ControlledWriteService, never through this backend. Credentials
-    are resolved by env-var reference and never stored in reports (redaction also
-    strips them). The transport is injectable so tests make no external calls.
+
+READ_METHODS = {"GET", "HEAD", "OPTIONS"}
+_REDIRECT_CODES = {301, 302, 303, 307, 308}
+import ipaddress
+import socket
+from urllib.parse import urljoin, urlsplit
+
+
+def _socket_resolver(host: str) -> list[str]:
+    infos = socket.getaddrinfo(host, None)
+    return sorted({i[4][0] for i in infos})
+
+
+def _ip_blocked(ip_str: str) -> bool:
+    """True if the IP is private/reserved and must not be contacted unless the
+    scope explicitly authorizes it."""
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return True
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast
+            or ip.is_reserved or ip.is_unspecified)
+
+
+class LiveHttpBackend:
+    """Gate-guarded, SSRF-resistant live HTTP backend for runtime verification
+    against a real, explicitly authorized target.
+
+    Every connection (including each redirect hop) must pass, in order, BEFORE any
+    network call:
+      1. HTTP method allowlist — read-only (GET/HEAD/OPTIONS). Writes must go
+         through the Phase 5 ControlledWriteService, never this backend.
+      2. Scheme allowlist (https; http only if `allow_http`).
+      3. Port allowlist.
+      4. The deterministic authorization gate (non-mutating `validated` read):
+         host in scope, authorization active/unexpired, intensity granted.
+      5. DNS resolution + IP validation: the host is resolved and every candidate
+         address is checked; private/loopback/link-local/reserved addresses are
+         refused unless an ip/cidr scope entry explicitly contains them (this
+         defeats DNS rebinding — the validated IP is pinned for the connection).
+
+    Redirects are followed manually, bounded by `max_redirects`; each hop is
+    re-validated the same way, and credentials are sent ONLY to the original host
+    (dropped on any cross-host redirect). Response size, timeout and connection
+    limits are enforced. `last_meta` records the actual destination, method,
+    redirect history, pinned IPs and authorization decisions for the evidence.
+
+    The transport and resolver are injectable, so tests make no external calls.
     """
 
     def __init__(self, auth: AuthorizationRecord | None, scope: list[ScopeEntry],
-                 *, transport: Callable[[str, str, dict], tuple[int, dict, object]] | None = None,
-                 now=None):
+                 *, transport=None, resolver=None, allow_http: bool = False,
+                 allowed_ports=None, max_redirects: int = 5,
+                 max_bytes: int = 1_000_000, timeout: float = 15.0, now=None):
         self.auth = auth
         self.scope = scope
         self._transport = transport or self._httpx_transport
+        # A placeholder public resolver keeps injected-transport tests hermetic
+        # (no DNS). A real resolver is used only with the default live transport.
+        if resolver is not None:
+            self._resolver = resolver
+        elif transport is not None:
+            self._resolver = lambda h: ["93.184.216.34"]  # public placeholder, no network
+        else:
+            self._resolver = _socket_resolver
+        self.allow_http = allow_http
+        self.allowed_ports = set(allowed_ports or {80, 443, 8080, 8443})
+        self.max_redirects = max_redirects
+        self.max_bytes = max_bytes
+        self.timeout = timeout
         self._now = now
         self.calls: list[tuple[str, str]] = []
+        self.last_meta: dict | None = None
+        self._pending_pin: str | None = None
 
-    def request(self, method, url, token):
-        # Read-only gate check: non-mutating validated action against the URL.
-        action = Action(description="ac runtime read-validation", target=url,
-                        intensity="validated", mutating=False)
-        decision = authorize(action, self.auth, self.scope, now=self._now)
+    # ---- per-connection guard (no network call) ----------------------------
+
+    def _guard(self, method: str, url: str) -> tuple[str, int]:
+        """Validate a single destination. Returns (pinned_ip, status_unused).
+        Raises BlockedDestination/ScopeRefused with NO network call on failure."""
+        if method.upper() not in READ_METHODS:
+            raise BlockedDestination(
+                f"method '{method}' not allowed (read-only; use ControlledWriteService)")
+        parts = urlsplit(url)
+        scheme = (parts.scheme or "").lower()
+        allowed_schemes = {"https"} | ({"http"} if self.allow_http else set())
+        if scheme not in allowed_schemes:
+            raise BlockedDestination(f"scheme '{scheme}' not allowed")
+        host = parts.hostname
+        if not host:
+            raise BlockedDestination("no host in URL")
+        port = parts.port or (443 if scheme == "https" else 80)
+        if port not in self.allowed_ports:
+            raise BlockedDestination(f"port {port} not allowed")
+
+        # Deterministic authorization gate (unchanged): non-mutating validated read.
+        decision = authorize(
+            Action(description="ac runtime read-validation", target=url,
+                   intensity="validated", mutating=False),
+            self.auth, self.scope, now=self._now)
         if not decision.allowed:
             raise ScopeRefused(decision.reason)
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
-        self.calls.append((method, url))
-        return self._transport(method, url, headers)
 
-    @staticmethod
-    def _httpx_transport(method, url, headers):
+        # DNS resolution + IP validation (anti-rebinding): pin a validated IP.
+        ip_scope = [e for e in self.scope if e.kind in ("ip", "cidr")]
+        addrs = self._resolver(host)
+        if not addrs:
+            raise BlockedDestination(f"host '{host}' did not resolve")
+        allowed_ip = None
+        for ip in addrs:
+            if not _ip_blocked(ip):
+                allowed_ip = ip
+                break
+            if ip_scope and in_scope(ip, ip_scope) is not None:
+                allowed_ip = ip  # private IP explicitly authorized in scope
+                break
+        if allowed_ip is None:
+            raise BlockedDestination(
+                f"host '{host}' resolves only to private/reserved addresses {addrs}")
+        return allowed_ip, port
+
+    # ---- request with bounded, re-validated redirects ----------------------
+
+    def request(self, method, url, token):
+        orig_host = urlsplit(url).hostname
+        history: list[dict] = []
+        cur_url = url
+        for hop in range(self.max_redirects + 1):
+            pinned_ip, _ = self._guard(method, cur_url)       # raises => zero network calls
+            same_host = urlsplit(cur_url).hostname == orig_host
+            send_creds = bool(token and same_host)
+            headers = {"Authorization": f"Bearer {token}"} if send_creds else {}
+            self.calls.append((method, cur_url))
+            self._pending_pin = pinned_ip
+            status, resp_headers, body = self._transport(method, cur_url, headers)
+            history.append({"url": cur_url, "pinned_ip": pinned_ip, "status": status,
+                            "creds_sent": send_creds, "decision": "allow"})
+            location = {k.lower(): v for k, v in (resp_headers or {}).items()}.get("location")
+            if status in _REDIRECT_CODES and location:
+                cur_url = urljoin(cur_url, location)
+                continue
+            self.last_meta = {
+                "method": method, "final_url": cur_url, "pinned_ip": pinned_ip,
+                "redirect_history": history, "authorization_decision": "allow",
+                "status": status}
+            return status, resp_headers, body
+        raise BlockedDestination(f"too many redirects (> {self.max_redirects})")
+
+    # ---- default live transport (pins the validated IP, enforces limits) ---
+
+    def _httpx_transport(self, method, url, headers):
         import httpx  # imported lazily; only used against a real authorized target
 
-        with httpx.Client(timeout=15, follow_redirects=False) as c:
-            r = c.request(method, url, headers=headers)
-            ctype = r.headers.get("content-type", "")
-            body = r.json() if "application/json" in ctype else r.text
-            return r.status_code, dict(r.headers), body
+        parts = urlsplit(url)
+        host = parts.hostname
+        pinned = self._pending_pin
+        # Pin DNS to the validated IP so the connection cannot be rebound.
+        transport = httpx.HTTPTransport(local_address=None)
+        limits = httpx.Limits(max_connections=5, max_keepalive_connections=0)
+        send_headers = dict(headers)
+        if pinned and host:
+            send_headers.setdefault("Host", host)
+            connect_url = url.replace(f"//{host}", f"//{pinned}", 1)
+        else:
+            connect_url = url
+        with httpx.Client(timeout=self.timeout, follow_redirects=False,
+                          limits=limits, verify=True, trust_env=False) as c:
+            with c.stream(method, connect_url, headers=send_headers) as r:
+                chunks, total = [], 0
+                for chunk in r.iter_bytes():
+                    total += len(chunk)
+                    if total > self.max_bytes:
+                        raise BlockedDestination(
+                            f"response exceeded max_bytes ({self.max_bytes})")
+                    chunks.append(chunk)
+                raw = b"".join(chunks)
+                ctype = r.headers.get("content-type", "")
+                if "application/json" in ctype:
+                    import json as _json
+                    try:
+                        body = _json.loads(raw.decode(errors="ignore"))
+                    except ValueError:
+                        body = raw.decode(errors="ignore")
+                else:
+                    body = raw.decode(errors="ignore")
+                return r.status_code, dict(r.headers), body
 
 
 class HttpWriteExecutor:
