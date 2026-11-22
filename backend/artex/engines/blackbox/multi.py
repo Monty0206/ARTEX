@@ -38,11 +38,34 @@ def discover_personas(backend, base_url: str, personas, *, origin: str = "fixtur
                               per_persona=per, comparison=comparison)
 
 
-def _persona_summary(entry) -> dict:
+def _2xx(s) -> bool:
+    return isinstance(s, int) and 200 <= s < 300
+
+
+def _credential_status(entry, anon_status: dict) -> str:
+    """Distinguish genuine anonymous access from credentials that do not work.
+
+    - no_credentials: persona carries no token (true anonymous).
+    - effective: token present AND it unlocked at least one endpoint that
+      anonymous was denied (401/403) → the session is working.
+    - ineffective: token present but it never unlocked anything anonymous was
+      denied → likely expired/invalid credentials (NOT genuine anonymous access).
+    """
+    if not entry["authenticated"]:
+        return "no_credentials"
+    for e in entry["result"].endpoints:
+        if e.provenance == "directly_observed" and _2xx(e.status) \
+                and anon_status.get(e.path) in (401, 403):
+            return "effective"
+    return "ineffective"
+
+
+def _persona_summary(entry, anon_status: dict) -> dict:
     res = entry["result"]
     eps = res.endpoints
     return {
         "authenticated": entry["authenticated"], "role": entry["role"],
+        "credential_status": _credential_status(entry, anon_status),
         "pages": len(res.pages), "bundles": len(res.bundles),
         "endpoints_observed": sum(1 for e in eps if e.provenance == "directly_observed"),
         "endpoints_public": sum(1 for e in eps if e.auth_observed == "public"),
@@ -55,21 +78,70 @@ def build_multi_report(mpr: MultiPersonaResult) -> dict:
     for s in mpr.comparison.get("signals", []):
         sig_by_type.setdefault(s["type"], 0)
         sig_by_type[s["type"]] += 1
+
+    # anonymous endpoint statuses, used to grade each persona's credentials
+    anon_entry = mpr.per_persona.get("anonymous")
+    anon_status = {e.path: e.status for e in anon_entry["result"].endpoints} if anon_entry else {}
+    personas = {name: _persona_summary(entry, anon_status)
+                for name, entry in mpr.per_persona.items()}
+
+    # union of directly-observed endpoints across personas
+    observed, inferred, protected = set(), set(), set()
+    for entry in mpr.per_persona.values():
+        for e in entry["result"].endpoints:
+            (observed if e.provenance == "directly_observed" else inferred).add(e.path)
+            if e.auth_observed == "protected":
+                protected.add(e.path)
+
+    ineffective = [n for n, p in personas.items() if p["credential_status"] == "ineffective"]
+    warnings = []
+    if ineffective:
+        warnings.append(
+            f"Personas with configured credentials that did not unlock any endpoint "
+            f"denied to anonymous: {ineffective}. Their credentials may be expired/"
+            f"invalid; their results reflect limited (possibly anonymous-equivalent) "
+            f"access and must not be read as 'no access boundary'.")
+
     return {
         "base_url": mpr.base_url,
         "origin": mpr.origin,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "personas": {name: _persona_summary(entry) for name, entry in mpr.per_persona.items()},
+        "personas": personas,
+        "credential_warnings": warnings,
         "before_after_authentication": mpr.comparison.get("before_after", {}),
         "endpoint_comparison": mpr.comparison.get("endpoints", []),
-        "potential_access_control_signals": {
-            "by_type": sig_by_type,
-            "signals": mpr.comparison.get("signals", []),
+        "potential_access_control_signals": {   # kept for compatibility
+            "by_type": sig_by_type, "signals": mpr.comparison.get("signals", [])},
+        # Explicit evidence/classification separation (requirement 4).
+        "classification": {
+            "direct_observations": sorted(observed),
+            "runtime_observations": mpr.comparison.get("signals", []),
+            "inferences": sorted(inferred - observed),
+            "potential_security_weaknesses": {
+                "by_type": sig_by_type, "signals": mpr.comparison.get("signals", [])},
+            "runtime_confirmed_vulnerabilities": [],   # ALWAYS empty here — black-box never confirms
+            "protected_behaviour": sorted(protected),
+            "unknown_or_untested": {
+                "templated_or_inferred_endpoints": sorted(inferred - observed),
+                "notes": [
+                    "Object-scoped (templated) endpoints are not fetched without an "
+                    "authorized test id, so their access control is untested here.",
+                    "Cookie-based sessions are not carried (only bearer tokens are sent); "
+                    "cookie-authenticated surface is untested.",
+                    "Endpoints behind flows not reachable by crawling are unknown.",
+                ]},
+        },
+        "runtime_confirmed_vulnerabilities": {
+            "count": 0,
+            "note": "Black-box discovery never confirms a vulnerability. Confirmation "
+                    "requires the Phase 6 operator-approved runtime validation workflow "
+                    "with correlated evidence and authorized test resources.",
         },
         "provenance_legend": {
             "directly_observed": "ARTEX fetched the endpoint and saw the response",
             "runtime_observation": "a cross-persona behavioural difference was observed",
             "inferred": "derived from a JS string / doc, not fetched",
+            "source_confirmed": "confirmed from authorized source (not used in black-box)",
             "unknown": "no evidence",
         },
         "notice": (
@@ -78,6 +150,8 @@ def build_multi_report(mpr: MultiPersonaResult) -> dict:
             "signals are POTENTIAL only: nothing is confirmed without correlated "
             "runtime validation through the Phase 6 operator-approved workflow using "
             "authorized test resources. Private backend implementation and database "
-            "operations are NOT claimed from external behaviour."
+            "operations are NOT claimed from external behaviour. Persona differences "
+            "alone are not treated as vulnerabilities; signals are status/field-name "
+            "based (not response-body diffs), to avoid dynamic-content false positives."
         ),
     }

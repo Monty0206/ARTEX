@@ -126,7 +126,12 @@ Legend: ✅ done · 🟡 scaffolded (interface + partial impl) · ⬜ not starte
   never confirmed (Phase 6 only); operator-gated API persona support
 - ✅ 15 tests (extractors, end-to-end discovery, scope-zero-call, crawler scope, report provenance,
   operator API, out-of-scope rejection; + authenticated/persona: diff-vs-anon, before/after, potential-
-  only signals, session isolation, token redaction, multi-report, scope preserved, API) — all **191 pass**
+  only signals, session isolation, token redaction, multi-report, scope preserved, API)
+- ✅ Readiness review: cookie/session isolation (no cookie jar → no bleed; bearer-only noted as limit),
+  cross-host redirect token drop, `refused_reason` redaction, **credential_status** (effective/
+  ineffective/no_credentials — distinguishes expired creds from anonymous), per-signal exact
+  `observations`, report classification separation (runtime_confirmed always empty); +6 tests; operator
+  runbook documented — all **197 tests pass**
 - ⬜ GraphQL introspection (authorized POST); deep request-body schema; real external-target run (requires
   explicit operator authorization + credentials — not performed)
 

@@ -106,10 +106,65 @@ real-world vulnerability has been found or confirmed. Confirmation of any
 potential signal requires the Phase 6 operator-approved runtime validation with
 authorized test resources.
 
-**To run a first authorized real assessment**, the operator: (1) creates an
-assessment whose scope contains the target host; (2) authorizes it; (3) sets the
-persona credential env vars on the server; (4) calls `POST
-/assessments/{id}/blackbox` with `origin="real_target"`, `base_url`, and
-`personas`. Every request is then scope-checked and SSRF/TLS/redirect/limit
-protected by `LiveHttpBackend`. Results carry `origin="real_target"`; potential
-signals still require Phase 6 confirmation.
+## Operator runbook — first authorized real assessment (exact steps)
+
+1. **Authenticate as the operator**
+   `POST /operator/login {username, password}` → use the returned bearer token
+   (or cookie) on every call below.
+2. **Create the assessment**
+   `POST /assessments {name, targets:[{kind:"domain", value:"app.example.com"}]}`.
+3. **Authorize it** (scope + intensity)
+   `POST /assessments/{id}/authorize {approved_by, intensity:"validated"}`.
+4. **Configure persona credentials server-side** — set environment variables on
+   the ARTEX host, e.g. `export ARTEX_PERSONA_USER_A=<authorized test token>` and
+   `export ARTEX_PERSONA_ADMIN=<authorized admin test token>`. The API only ever
+   receives the env-var **names**, never the secrets.
+5. **Run black-box discovery**
+   ```
+   POST /assessments/{id}/blackbox
+   { "base_url": "https://app.example.com/",
+     "origin": "real_target",
+     "personas": [
+       {"name":"user_a","credential_env":"ARTEX_PERSONA_USER_A","role":"user"},
+       {"name":"admin","credential_env":"ARTEX_PERSONA_ADMIN","role":"admin"} ] }
+   ```
+   (`allow_http` stays false for real HTTPS targets.) Every request is
+   scope-checked and SSRF/DNS-pin/TLS/redirect/limit protected.
+6. **Review the result**: architecture (`what_arttex_discovered`/`application_graph`),
+   endpoint inventory, `personas` (+ `credential_status`), `before_after_authentication`,
+   and `potential_access_control_signals` (each with its exact `observations`).
+7. **Approve Phase 6 validation only where warranted** — use the existing
+   operator-approved validation workflow (`verify_finding` /
+   `ControlledWriteService`) to confirm a specific signal with authorized test
+   resources. Black-box never does this automatically.
+
+Results carry `origin="real_target"`; potential signals still require Phase 6
+confirmation. **No external assessment begins without this explicit operator call.**
+
+## Readiness review findings (isolation & comparison)
+
+- **Token isolation**: each persona uses its own client and only ever sends its
+  own bearer token (tested, incl. no cross-persona bleed at the server).
+- **Cookie/session isolation**: the transport uses a fresh connection per request
+  with keep-alive disabled and **no cookie jar**, so `Set-Cookie` is never stored
+  or resent — sessions cannot bleed across requests or personas (tested).
+  *Limitation:* cookie-authenticated surface is therefore not covered (bearer
+  tokens only); this is listed under `unknown_or_untested` in the report.
+- **Redirect credential safety**: credentials are dropped on any cross-host
+  redirect (tested at the black-box level too).
+- **No token leakage**: tokens are redacted from evidence, never stored on the
+  Exchange, absent from reports/audit, and `refused_reason` is now run through the
+  redactor (tested).
+- **Ineffective credentials vs anonymous**: a persona whose configured token does
+  not unlock anything anonymous was denied is marked `credential_status:
+  "ineffective"` (likely expired/invalid) and raised in `credential_warnings` —
+  it is **not** silently treated as genuine anonymous access (tested).
+- **Comparison accuracy**: signals are based on HTTP **status** and sensitive
+  **field names**, never on response-body diffs, so dynamic fields/pagination/
+  app-state do not create false positives. Persona differences alone are never a
+  vulnerability; every signal is `classification:"potential"` and carries the
+  exact per-persona `observations` supporting it. A correctly-protected admin
+  endpoint produces no signal (tested).
+- **Report separation**: `classification` separates direct observations, runtime
+  observations, inferences, potential weaknesses, **runtime_confirmed (always
+  empty in black-box)**, protected behaviour, and unknown/untested.

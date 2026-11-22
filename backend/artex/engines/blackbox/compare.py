@@ -39,12 +39,16 @@ def compare_personas(per_persona: dict) -> dict:
         anon_2xx = _2xx(byp.get(anon, {}).get("status"))
         ep_signals = []
 
+        # Exact per-persona observation map supporting any signal on this path.
+        obs_map = {n: {"status": o["status"], "auth_observed": o["auth_observed"]}
+                   for n, o in byp.items()}
+
         # Missing authentication: anonymous reaches a sensitive endpoint.
         if anon_2xx and (is_admin or is_param
                          or any(byp[anon].get("sensitive_fields"))):
             ep_signals.append(_sig("missing_authentication",
                                    "anonymous persona received 2xx on a sensitive endpoint", path,
-                                   [anon]))
+                                   [anon], obs_map))
         # BFLA: a non-admin authenticated persona reaches an admin endpoint that a
         # lower-privilege persona is denied (observed differential).
         if is_admin:
@@ -55,20 +59,21 @@ def compare_personas(per_persona: dict) -> dict:
             if nonadmin_ok and denied:
                 ep_signals.append(_sig("bfla",
                                        f"non-admin persona(s) {nonadmin_ok} reached an admin "
-                                       f"endpoint denied to {denied}", path, nonadmin_ok))
+                                       f"endpoint denied to {denied}", path, nonadmin_ok, obs_map))
         # BOLA/IDOR: object-scoped path reachable by multiple user personas.
         if is_param and len([n for n in reachable_2xx if n != anon]) >= 1:
             ep_signals.append(_sig("bola",
                                    "object-scoped endpoint; cross-identity access needs id-based "
                                    "validation with authorized test resources (not performed here)",
-                                   path, reachable_2xx))
+                                   path, reachable_2xx, obs_map))
         # Excessive data exposure: sensitive fields in a 2xx response.
         leaked = {n: o["sensitive_fields"] for n, o in byp.items()
                   if _2xx(o["status"]) and o["sensitive_fields"]}
         if leaked:
             ep_signals.append(_sig("excessive_data_exposure",
-                                   f"sensitive fields exposed in 2xx response: {leaked}", path,
-                                   list(leaked)))
+                                   f"sensitive field NAMES present in 2xx response: {leaked} "
+                                   "(field names only; values are redacted and not inspected)",
+                                   path, list(leaked), obs_map))
 
         endpoints.append({
             "path": path, "is_admin": is_admin, "object_scoped": is_param,
@@ -91,9 +96,10 @@ def _persona_role(per_persona: dict, name: str) -> str:
     return per_persona[name].get("role", "user")
 
 
-def _sig(kind: str, detail: str, path: str, personas: list) -> dict:
+def _sig(kind: str, detail: str, path: str, personas: list, observations: dict) -> dict:
     return {
         "type": kind, "path": path, "detail": detail, "personas": personas,
+        "observations": observations,   # exact per-persona {status, auth_observed} supporting this
         "classification": "potential",
         "provenance": "runtime_observation",
         "confirmation": "requires Phase 6 operator-approved validation with authorized "

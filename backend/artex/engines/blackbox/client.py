@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ...evidence.redaction import capture_and_redact
+from ...evidence.redaction import capture_and_redact, redact_string
 from ..accesscontrol.verifier import BlockedDestination, ScopeRefused
 
 
@@ -51,12 +51,12 @@ class BlackBoxClient:
             status, headers, body = self.backend.request(method, url, self.token)
         except (ScopeRefused, BlockedDestination) as exc:
             ex.refused = True
-            ex.refused_reason = str(exc)
+            ex.refused_reason = redact_string(str(exc))      # never let a secret leak via a reason
             self.exchanges.append(ex)
             return ex          # zero network calls happened for a refused destination
         except Exception as exc:  # noqa: BLE001 — network/TLS error => inconclusive
             ex.refused = True
-            ex.refused_reason = f"error: {exc}"
+            ex.refused_reason = redact_string(f"error: {exc}")
             self.exchanges.append(ex)
             return ex
         self.fetches += 1
