@@ -50,6 +50,12 @@ personas (read-only by default, writes still through the Phase 5 gate); and a
 sanitized company demonstration report (JSON + HTML). See
 `docs/ACCESS_CONTROL.md`.
 
+**Black-box discovery (no source upload):** the operator supplies an authorized
+URL and ARTEX independently discovers the externally observable architecture
+(crawl, JS/API extraction, OpenAPI/GraphQL, auth observation, fingerprint,
+provenance graph) — every fetch through the gate-guarded SSRF-hardened backend,
+operator-initiated and audited. See `docs/BLACKBOX.md`.
+
 **Phase 7 (Real-world application intelligence)** is in progress: multi-framework
 source parsers (Python AST + Express/Go structural; Java/PHP detected-not-parsed),
 an **autonomous orchestrator** that chains discovery → source analysis →
@@ -75,6 +81,7 @@ uvicorn artex.main:app --reload
 ## Key documents
 
 - `docs/ARCHITECTURE.md` — system architecture and module boundaries
+- `docs/BLACKBOX.md` — black-box application discovery from an authorized URL (no source upload)
 - `docs/PHASE7.md` — Phase 7 multi-framework intelligence & autonomous orchestrator (stage status)
 - `docs/ACCESS_CONTROL.md` — Phase 6 unauthorized-exposure detection & demonstration
 - `docs/SECURITY.md` — operator authentication model + privileged-endpoint controls

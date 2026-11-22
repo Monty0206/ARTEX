@@ -108,6 +108,22 @@ Legend: ✅ done · 🟡 scaffolded (interface + partial impl) · ⬜ not starte
   + regression scaffolds (no automated source patching); Java/PHP/full-JS-AST parsers pending
 - ⬜ Next.js dashboard UI; real-target validation run (requires separate operator approval/config)
 
+## Black-box application discovery (authorized URL, no source upload)  ✅ IMPLEMENTED
+- ✅ Gate-routed client (`blackbox/client.py`): every fetch via LiveHttpBackend (scope/SSRF/pinning/
+  redirect/TLS/limits), read-only, zero calls on denial
+- ✅ Crawler (same-scope BFS, bounded), JS bundle discovery + analysis, frontend route extraction
+- ✅ API endpoint + method extraction (JS fetch/axios/config/strings), OpenAPI/Swagger parse,
+  GraphQL endpoint detection (introspection noted as POST-only, not performed read-only)
+- ✅ Auth/session observation (login forms, Set-Cookie, WWW-Authenticate, 401/403), tech fingerprint,
+  sensitive-field detection, frontend→API mapping
+- ✅ Application intelligence graph with provenance (directly_observed/runtime_verified/
+  source_confirmed/inferred/unknown); templated endpoints stay inferred (no fabricated ids)
+- ✅ Access-control prioritisation (warrants_testing + reasons); nothing labelled confirmed-vulnerable
+- ✅ Operator-gated, audited `POST /assessments/{id}/blackbox` (base_url must be in authorized scope)
+- ✅ 7 tests (extractors, end-to-end local-server discovery, scope-zero-call, crawler scope, report
+  provenance, operator-gated API, out-of-scope rejection) — all **183 tests pass**. See `docs/BLACKBOX.md`.
+- ⬜ Authenticated/per-persona discovery; GraphQL introspection (authorized POST); deep request-body schema
+
 ## ASRI AI Orchestration (implemented in Phase 1)
 - ✅ Provider interface + Offline/Claude/Modal/OpenAI-compatible providers
 - ✅ **Config-driven model registry** (register/enable/disable/replace via JSON or runtime)

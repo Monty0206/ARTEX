@@ -9,6 +9,7 @@ from . import __version__
 from .api import ai as ai_api
 from .api import assessments as assessments_api
 from .api import accesscontrol as accesscontrol_api
+from .api import blackbox as blackbox_api
 from .api import discovery as discovery_api
 from .api import operator as operator_api
 from .config import get_settings
@@ -48,6 +49,7 @@ def create_app() -> FastAPI:
     app.include_router(discovery_api.router)
     app.include_router(operator_api.router)
     app.include_router(accesscontrol_api.router)
+    app.include_router(blackbox_api.router)
     return app
 
 
