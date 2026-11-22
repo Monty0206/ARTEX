@@ -14,8 +14,9 @@ from sqlalchemy.orm import Session
 
 from ...models import Finding
 
-# The six honest classes (see docs/ACCESS_CONTROL.md).
-FINAL_CLASSES = ("source_weakness", "potential", "runtime_reachable",
+# The honest classes (see docs/ACCESS_CONTROL.md). "observed" is used by the
+# orchestrator for discovery-origin observations.
+FINAL_CLASSES = ("observed", "source_weakness", "potential", "runtime_reachable",
                  "runtime_unauthorized_confirmed", "protected", "inconclusive")
 # Classes that represent an actionable weakness.
 _VULN_CLASSES = {"source_weakness", "potential", "runtime_unauthorized_confirmed"}
@@ -46,18 +47,16 @@ def classify(source_class: str, runtime_provs: list[dict]) -> str:
     matched = [r for r in runtime_provs if r.get("matched")]
     if any(r.get("confirms_finding") for r in matched):
         return "runtime_unauthorized_confirmed"
-    if source_class == "protected":
-        return "protected"
-    if source_class == "source_weakness":
-        return "source_weakness"            # a static code weakness stands on its own
-    # source_class == "potential": resolve with runtime, honestly.
+    if source_class in ("protected", "source_weakness", "observed"):
+        return source_class                 # static facts stand on their own
+    # source_class is "potential" or "inconclusive": resolve with runtime.
     if matched:
         if any(r.get("error") for r in matched):
             return "inconclusive"
         if any(r.get("reachable") for r in matched):
             return "runtime_reachable"      # reached at runtime, access controlled
         return "inconclusive"
-    return "potential"
+    return source_class if source_class in ("potential", "inconclusive") else "potential"
 
 
 def build_report(session: Session, assessment_id: str) -> dict:
@@ -77,6 +76,7 @@ def build_report(session: Session, assessment_id: str) -> dict:
             "id": f.id, "title": f.title, "endpoint": f.scope_ref,
             "severity": f.severity.value, "confidence": f.confidence.value,
             "source_class": source_class, "ac_class": ac_class,
+            "origin": (src.get("data") or {}).get("origin", "unknown"),
             "required_privilege": (src.get("data") or {}).get("required_privilege"),
             "actual_behaviour": f.description,
             "auth_missing": (src.get("data") or {}).get("auth_missing"),
@@ -93,6 +93,9 @@ def build_report(session: Session, assessment_id: str) -> dict:
         })
 
     by_class = {c: sum(1 for x in findings if x["ac_class"] == c) for c in FINAL_CLASSES}
+    by_origin: dict = {}
+    for x in findings:
+        by_origin[x["origin"]] = by_origin.get(x["origin"], 0) + 1
     vulns = [x for x in findings if x["ac_class"] in _VULN_CLASSES]
     by_sev: dict = {}
     for x in vulns:
@@ -107,11 +110,14 @@ def build_report(session: Session, assessment_id: str) -> dict:
             "runtime_confirmed": by_class["runtime_unauthorized_confirmed"],
             "by_class": by_class,
             "by_severity": by_sev,
+            "by_origin": by_origin,
+            "has_real_target_findings": any(o == "real_target" for o in by_origin),
         },
         "findings": findings,
-        "notice": "Evidence is sanitized/redacted and derived from synthetic test "
-                  "data in isolated non-production environments. No real customer "
-                  "data was accessed or modified.",
+        "notice": "Evidence is sanitized/redacted. Findings marked origin='fixture' "
+                  "are from test fixtures and are NOT evidence of a real-world "
+                  "vulnerability; only origin='real_target' findings reflect an "
+                  "authorized assessment of a real application.",
     }
 
 

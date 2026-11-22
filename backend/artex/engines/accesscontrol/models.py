@@ -33,6 +33,10 @@ class RouteModel:
     line: int                       # decorator line
     handler_name: str
     handler_line: int
+    framework: str = "unknown"      # fastapi | flask | express | gin | chi | nethttp | ...
+    language: str = "unknown"       # python | javascript | typescript | go | java | php
+    analysis_depth: str = "ast"     # ast | structural (how the route was parsed)
+    auth_detectable: bool = True    # False if the parser cannot reliably resolve auth/middleware
     auth_deps: list[str] = field(default_factory=list)
     authz_role_deps: list[str] = field(default_factory=list)
     has_403: bool = False

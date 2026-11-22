@@ -113,8 +113,9 @@ def analyze_route(r: RouteModel) -> list[ACFinding]:
     out: list[ACFinding] = []
     public = _intentionally_public(r)
 
-    # 1. Missing authentication (not for intentionally public routes).
-    if not r.authenticated and not public:
+    # 1. Missing authentication (not for intentionally public routes, and only
+    #    when the parser can actually resolve auth/middleware for this route).
+    if not r.authenticated and not public and r.auth_detectable:
         if r.is_admin_route:
             out.append(_finding(
                 r, "unprotected_admin", "source_weakness", "critical", "administrator",
@@ -175,13 +176,23 @@ def analyze_route(r: RouteModel) -> list[ACFinding]:
             exposed="sensitive/internal fields" if r.sensitive_return else "full record fields",
             note=None if r.sensitive_return else "Confirm whether the serializer drops sensitive fields."))
 
-    # 6. Protected — nothing wrong; report as protected for the diff.
+    # 6. Nothing flagged. If the parser could not resolve auth for this route,
+    #    report it as inconclusive (route discovered, auth undetermined) rather
+    #    than claiming it is protected. Otherwise report it as protected.
     if not out:
         priv = "administrator" if r.is_admin_route else ("resource owner" if r.path_params else "authenticated user")
-        f = _finding(
-            r, "protected", "protected", "info", priv,
-            "effective authentication/authorization controls present",
-            auth_missing=False, authz_insufficient=False, exposed="none")
+        if not r.auth_detectable and not r.authenticated:
+            f = _finding(
+                r, "undetermined_auth", "inconclusive", "info", priv,
+                "route discovered; auth/middleware not resolvable by the static parser "
+                f"({r.framework}/{r.analysis_depth}) — requires runtime validation",
+                auth_missing=False, authz_insufficient=False, exposed="unknown",
+                note="static parser cannot resolve router-level middleware for this framework")
+        else:
+            f = _finding(
+                r, "protected", "protected", "info", priv,
+                "effective authentication/authorization controls present",
+                auth_missing=False, authz_insufficient=False, exposed="none")
         f.remediation = ""
         f.regression_test = ""
         out.append(f)

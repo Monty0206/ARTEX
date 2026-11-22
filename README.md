@@ -50,9 +50,16 @@ personas (read-only by default, writes still through the Phase 5 gate); and a
 sanitized company demonstration report (JSON + HTML). See
 `docs/ACCESS_CONTROL.md`.
 
-Later phases (private-API intelligence, entry-point graph, retesting, Next.js
-dashboard) are scaffolded with documented interfaces and built out
-incrementally. See `docs/CHECKLIST.md`.
+**Phase 7 (Real-world application intelligence)** is in progress: multi-framework
+source parsers (Python AST + Express/Go structural; Java/PHP detected-not-parsed),
+an **autonomous orchestrator** that chains discovery → source analysis →
+prioritization → operator-approved validation → report (the deterministic gate
+stays the final authority), and reporting that clearly separates **real-target**
+from **fixture** findings. No external target has been contacted. See
+`docs/PHASE7.md`.
+
+Remaining work (retesting automation, Next.js dashboard, more framework parsers)
+is tracked in `docs/CHECKLIST.md`.
 
 ## Quickstart (backend, no credentials needed)
 
@@ -68,6 +75,7 @@ uvicorn artex.main:app --reload
 ## Key documents
 
 - `docs/ARCHITECTURE.md` — system architecture and module boundaries
+- `docs/PHASE7.md` — Phase 7 multi-framework intelligence & autonomous orchestrator (stage status)
 - `docs/ACCESS_CONTROL.md` — Phase 6 unauthorized-exposure detection & demonstration
 - `docs/SECURITY.md` — operator authentication model + privileged-endpoint controls
 - `docs/MIGRATIONS.md` — Alembic migrations, upgrade and backup/rollback procedures

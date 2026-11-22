@@ -90,6 +90,24 @@ Legend: ✅ done · 🟡 scaffolded (interface + partial impl) · ⬜ not starte
 - ⬜ More framework analyzers (Express/Django/Spring); automated source-patch generation; Next.js UI;
   live run against an actual external target (requires separate approval + configuration)
 
+## Phase 7 — Real-World Application Intelligence & Autonomous Assessment  🟡 IN PROGRESS
+- ✅ Multi-framework parser architecture (`frameworks/`): Python (AST, deep), Express/Node
+  (structural call-parse), Go (structural, auth-conservative); honest coverage reporting
+- ✅ Java/PHP **detected but not parsed** (no fabricated routes) — reported in coverage
+- ✅ `auth_detectable` flag: router-level frameworks reported as inconclusive, not "missing auth"
+- ✅ Autonomous orchestrator (`engines/orchestrator.py`): 13-step workflow, operator-gated
+  validation, deterministic gate as final authority, writes via Phase 5 only
+- ✅ Provenance: `origin` (real_target vs fixture) on findings + report `by_origin`/notice;
+  seven-status taxonomy (observed/source_weakness/potential/runtime_reachable/
+  runtime_unauthorized_confirmed/protected/inconclusive), badges==counts
+- ✅ Operator-gated `POST /assessments/{id}/orchestrate` (audited, input-validated)
+- ✅ 12 tests (frameworks: Express/Go/Python/coverage; orchestrator: unauth-block/propose-not-
+  validate/approval-requires-operator/approved-confirms/discovery-integration/origin/API) —
+  all **176 tests pass**. See `docs/PHASE7.md`.
+- 🟡 Deep DB-op/serializer/service-to-service extraction (heuristic); remediation = recommendations
+  + regression scaffolds (no automated source patching); Java/PHP/full-JS-AST parsers pending
+- ⬜ Next.js dashboard UI; real-target validation run (requires separate operator approval/config)
+
 ## ASRI AI Orchestration (implemented in Phase 1)
 - ✅ Provider interface + Offline/Claude/Modal/OpenAI-compatible providers
 - ✅ **Config-driven model registry** (register/enable/disable/replace via JSON or runtime)

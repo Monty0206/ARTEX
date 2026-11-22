@@ -26,9 +26,12 @@ from .static_analyzer import FastAPIPythonAnalyzer
 
 _CLASS_TO_CONFIDENCE = {
     "runtime_confirmed": Confidence.verified,
+    "runtime_unauthorized_confirmed": Confidence.verified,
     "source_weakness": Confidence.exposed,
     "potential": Confidence.discovered,
     "protected": Confidence.reachable,
+    "inconclusive": Confidence.unknown,
+    "observed": Confidence.discovered,
 }
 
 
@@ -101,7 +104,10 @@ class AccessControlEngine:
     # ---- persistence --------------------------------------------------------
 
     def persist(self, session: Session, assessment_id: str,
-                acfindings: list[ACFinding]) -> list[str]:
+                acfindings: list[ACFinding], *, origin: str = "fixture") -> list[str]:
+        """Persist findings. `origin` marks whether these came from a real
+        authorized target or a test fixture — reports surface it so fixture
+        results are never presented as real-world evidence."""
         ids = []
         for acf in acfindings:
             if acf.weakness == "protected":
@@ -124,7 +130,8 @@ class AccessControlEngine:
                       "auth_missing": acf.auth_missing,
                       "authz_insufficient": acf.authz_insufficient,
                       "exposed": acf.exposed, "source_evidence": acf.source_evidence,
-                      "inference_note": acf.inference_note},
+                      "inference_note": acf.inference_note, "origin": origin},
+                provenance={"origin": origin},
                 sha256=_sha(acf.source_evidence)))
             if acf.exposure_path:
                 f.evidence.append(Evidence(kind="exposure_path", summary="exposure path",
