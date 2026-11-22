@@ -58,6 +58,75 @@ provider** so the full pipeline is exercisable and testable.
 See `.env.example`. Secrets (API keys, Modal tokens, DB URLs) are **only** read
 from the environment — never committed.
 
+## Direct-egress requirement & environment preflight (real-target assessments)
+
+ARTEX's `LiveHttpBackend` is **SSRF-hardened**: it resolves DNS itself, validates
+the IP (blocks private/rebinding), pins the connection, verifies TLS against the
+original hostname, re-validates redirects, and connects **directly**
+(`trust_env=False`, no proxy). This means a real-target assessment requires an
+execution environment with **direct outbound DNS + HTTPS**. ARTEX **never falls
+back to a proxy** (that would bypass IP pinning), and this behaviour is unchanged.
+
+**Preflight.** Before a real-target assessment can start, ARTEX runs an
+environment preflight (`artex.engines.preflight`) that verifies direct DNS + HTTPS
+using the *real* transport against **neutral control hosts** (e.g. cloudflare.com,
+example.com, wikipedia.org) — **never the assessment target**. If preflight fails,
+the real-target assessment is **refused (HTTP 503)** and does not start.
+
+- Operator check on demand: `GET /ops/preflight` (operator-gated) returns the
+  readiness report. It contacts only control hosts.
+- `origin="real_target"` requests are gated by preflight; `origin="fixture"`
+  (local-server) runs are not.
+- A proxy-only environment (like a restricted CI sandbox) reports
+  **unsuitable** — this is expected and correct; deploy elsewhere.
+
+### Recommended low-cost direct-egress environment (simplest first)
+
+| Option | Direct egress? | Approx. cost | Notes |
+|--------|----------------|--------------|-------|
+| Small cloud VM (Hetzner CX22, DO/Linode/Vultr $6, Oracle Always-Free, Fly.io) | Yes (default) | ~$0–6/mo | Simplest; full control; run preflight then assess |
+| Your own workstation / on-prem host | Yes (normal DNS) | $0 | Fine for occasional assessments |
+| Managed container with **unrestricted** egress | Yes (if not proxy-only) | varies | Confirm it is not proxy-only via `/ops/preflight` |
+
+A plain small VM with default networking already has direct outbound DNS + HTTPS;
+no special configuration is needed beyond installing ARTEX.
+
+### Exact deployment steps (small VM)
+
+```bash
+# 1. Provision a small Linux VM with direct internet egress (any provider above).
+# 2. Install Python 3.11+ and git, then:
+git clone <your ARTEX repo> && cd ARTEX/backend
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+alembic upgrade head                      # or ARTEX_ENV!=prod to auto-create tables
+export ARTEX_OPERATOR_USERNAME=operator ARTEX_OPERATOR_PASSWORD='<strong>'
+uvicorn artex.main:app --host 127.0.0.1 --port 8000
+
+# 3. Verify the environment is suitable BEFORE any assessment:
+#    (login as operator, then)
+curl -s -X POST localhost:8000/operator/login -H 'content-type: application/json' \
+  -d '{"username":"operator","password":"<strong>"}'            # -> token
+curl -s localhost:8000/ops/preflight -H "authorization: Bearer <token>"
+#    Expect {"suitable": true, ...}. If false, you are NOT on a direct-egress host.
+
+# 4. Only when suitable, run the authorized assessment (origin=real_target).
+```
+
+Costs: ~$0–6/month for a small VM (several providers have free tiers). No GPU is
+required for black-box discovery. Modal/LLM costs apply only to the AI layer,
+which black-box discovery does not use.
+
+### Limitations
+- The preflight proves *a* control host is reachable; a target-specific network
+  block, WAF, or geo-restriction could still prevent reaching the actual target —
+  ARTEX will report that honestly at assessment time (zero fabrication).
+- Preflight does not bypass the gate: even on a suitable environment, the target
+  must be in the authorized scope.
+- The SSRF design is intentionally proxy-incompatible. If a deployment can only
+  egress via a proxy, that requires a separate, explicitly operator-approved
+  change (documented trade-off: reduced IP pinning) — **not** included here.
+
 ## Required actions from the operator
 
 1. Provide `ANTHROPIC_API_KEY` for the lead role (optional; offline fallback exists).

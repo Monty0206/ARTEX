@@ -26,9 +26,19 @@ from ..engines.blackbox import (
     discover_personas,
 )
 from ..engines.accesscontrol.verifier import LiveHttpBackend
+from ..engines.preflight import run_preflight
 from ..models import Assessment, AssessmentStatus, AuditEvent, OperatorAccount
 
 router = APIRouter(tags=["blackbox"])
+
+
+def get_preflight():
+    """Preflight runner dependency. Returns a callable (target_host)->PreflightResult.
+    Overridable in tests. Default performs the real direct-egress check against
+    neutral control hosts (never the assessment target)."""
+    def _run(target_host: str):
+        return run_preflight(target_host=target_host)
+    return _run
 
 
 class PersonaSpec(BaseModel):
@@ -57,10 +67,19 @@ def _auth_record(a: Assessment, operator_id: str) -> AuthorizationRecord:
         operator_id=operator_id, assessment_id=a.id)
 
 
+@router.get("/ops/preflight")
+def ops_preflight(operator: OperatorAccount = Depends(require_operator),
+                  preflight=Depends(get_preflight)):
+    """On-demand environment readiness check (operator-gated). Contacts only
+    neutral control hosts, never any assessment target."""
+    return preflight(None).to_dict()
+
+
 @router.post("/assessments/{assessment_id}/blackbox")
 def blackbox_discover(assessment_id: str, payload: BlackBoxIn,
                       session: Session = Depends(get_session),
-                      operator: OperatorAccount = Depends(require_operator)):
+                      operator: OperatorAccount = Depends(require_operator),
+                      preflight=Depends(get_preflight)):
     a = session.get(Assessment, assessment_id)
     if a is None:
         raise HTTPException(404, "assessment not found")
@@ -70,6 +89,18 @@ def blackbox_discover(assessment_id: str, payload: BlackBoxIn,
     scope = [ScopeEntry(kind=t.kind.value, value=t.value) for t in a.targets]
     if in_scope(payload.base_url, scope) is None:
         raise HTTPException(400, "base_url host is not in the authorized assessment scope")
+
+    # Real-target runs require a suitable direct-egress environment. A failed
+    # preflight PREVENTS the assessment from starting (no fallback to a proxy).
+    if payload.origin == "real_target":
+        target_host = urlsplit(payload.base_url).hostname
+        pf = preflight(target_host)
+        if not pf.suitable:
+            raise HTTPException(status_code=503, detail={
+                "error": "environment_unsuitable_for_real_target",
+                "message": "Direct DNS/HTTPS egress is required and was not confirmed; "
+                           "assessment not started. ARTEX does not use a proxy fallback.",
+                "preflight": pf.to_dict()})
 
     port = urlsplit(payload.base_url).port
     allowed_ports = {80, 443, 8080, 8443} | ({port} if port else set())

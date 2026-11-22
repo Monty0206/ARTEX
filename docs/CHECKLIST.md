@@ -127,6 +127,11 @@ Legend: ✅ done · 🟡 scaffolded (interface + partial impl) · ⬜ not starte
 - ✅ 15 tests (extractors, end-to-end discovery, scope-zero-call, crawler scope, report provenance,
   operator API, out-of-scope rejection; + authenticated/persona: diff-vs-anon, before/after, potential-
   only signals, session isolation, token redaction, multi-report, scope preserved, API)
+- ✅ **Environment preflight** (`engines/preflight.py`): verifies DIRECT DNS + HTTPS via the unchanged
+  LiveHttpBackend against neutral control hosts (never the target); real-target assessments are refused
+  (503) on failure and never fall back to a proxy; `GET /ops/preflight` operator endpoint; +8 tests
+  (suitable/unsuitable DNS/HTTPS, target-exclusion, no-target-contact, API 503 gating, fixture not gated,
+  ops endpoint). Direct-egress deployment + costs documented in `docs/DEPLOYMENT.md`.
 - ✅ **Single-URL cross-host discovery**: from one starting URL, inventory + classify every referenced
   host (relationship incl. co.za multi-part suffix; category cdn/auth/api/analytics/...); in-scope hosts
   crawled, **out-of-scope hosts discovered-but-NOT-contacted** (`requires_authorization`), gate enforced;
