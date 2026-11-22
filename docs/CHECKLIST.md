@@ -120,9 +120,15 @@ Legend: ✅ done · 🟡 scaffolded (interface + partial impl) · ⬜ not starte
   source_confirmed/inferred/unknown); templated endpoints stay inferred (no fabricated ids)
 - ✅ Access-control prioritisation (warrants_testing + reasons); nothing labelled confirmed-vulnerable
 - ✅ Operator-gated, audited `POST /assessments/{id}/blackbox` (base_url must be in authorized scope)
-- ✅ 7 tests (extractors, end-to-end local-server discovery, scope-zero-call, crawler scope, report
-  provenance, operator-gated API, out-of-scope rejection) — all **183 tests pass**. See `docs/BLACKBOX.md`.
-- ⬜ Authenticated/per-persona discovery; GraphQL introspection (authorized POST); deep request-body schema
+- ✅ **Authenticated, multi-persona discovery** (`personas.py`, `multi.py`, `compare.py`): credentials
+  by env reference (never stored); per-persona isolated clients/sessions/evidence; before/after-auth
+  comparison; cross-persona POTENTIAL signals (BFLA/missing-auth/excessive-exposure/BOLA-flag) that are
+  never confirmed (Phase 6 only); operator-gated API persona support
+- ✅ 15 tests (extractors, end-to-end discovery, scope-zero-call, crawler scope, report provenance,
+  operator API, out-of-scope rejection; + authenticated/persona: diff-vs-anon, before/after, potential-
+  only signals, session isolation, token redaction, multi-report, scope preserved, API) — all **191 pass**
+- ⬜ GraphQL introspection (authorized POST); deep request-body schema; real external-target run (requires
+  explicit operator authorization + credentials — not performed)
 
 ## ASRI AI Orchestration (implemented in Phase 1)
 - ✅ Provider interface + Offline/Claude/Modal/OpenAI-compatible providers

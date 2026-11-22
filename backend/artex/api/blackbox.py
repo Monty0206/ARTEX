@@ -17,11 +17,25 @@ from sqlalchemy.orm import Session
 from ..auth.deps import require_operator
 from ..authorization import AuthorizationRecord, ScopeEntry, in_scope
 from ..db import get_session
-from ..engines.blackbox import BlackBoxClient, BlackBoxDiscoveryEngine, build_report
+from ..engines.blackbox import (
+    BlackBoxClient,
+    BlackBoxDiscoveryEngine,
+    build_multi_report,
+    build_personas,
+    build_report,
+    discover_personas,
+)
 from ..engines.accesscontrol.verifier import LiveHttpBackend
 from ..models import Assessment, AssessmentStatus, AuditEvent, OperatorAccount
 
 router = APIRouter(tags=["blackbox"])
+
+
+class PersonaSpec(BaseModel):
+    model_config = {"extra": "forbid"}
+    name: str = Field(min_length=1, max_length=64)
+    credential_env: str | None = Field(default=None, max_length=128)  # env var NAME, not a secret
+    role: str = Field(default="user", max_length=32)
 
 
 class BlackBoxIn(BaseModel):
@@ -31,6 +45,7 @@ class BlackBoxIn(BaseModel):
     allow_http: bool = False
     max_pages: int = Field(default=25, ge=1, le=200)
     max_fetches: int = Field(default=200, ge=1, le=1000)
+    personas: list[PersonaSpec] | None = None   # authorized test identities (credential by env ref)
 
 
 def _auth_record(a: Assessment, operator_id: str) -> AuthorizationRecord:
@@ -61,10 +76,26 @@ def blackbox_discover(assessment_id: str, payload: BlackBoxIn,
     backend = LiveHttpBackend(
         _auth_record(a, operator.id), scope,
         allow_http=payload.allow_http, allowed_ports=allowed_ports)
+
+    if payload.personas:
+        personas = build_personas([p.model_dump() for p in payload.personas])
+        mpr = discover_personas(backend, payload.base_url, personas,
+                                origin=payload.origin, max_pages=payload.max_pages,
+                                max_fetches=payload.max_fetches)
+        report = build_multi_report(mpr)
+        session.add(AuditEvent(
+            assessment_id=a.id, actor=f"operator:{operator.username}",
+            action="blackbox_discovery_multipersona", decision="allow",
+            detail={"operator_id": operator.id, "base_url": payload.base_url,
+                    "origin": payload.origin,
+                    "personas": [p.name for p in personas],
+                    "signals": len(mpr.comparison.get("signals", []))}))
+        session.commit()
+        return report
+
     client = BlackBoxClient(backend, max_fetches=payload.max_fetches)
     result = BlackBoxDiscoveryEngine().run(
         client, payload.base_url, origin=payload.origin, max_pages=payload.max_pages)
-
     session.add(AuditEvent(
         assessment_id=a.id, actor=f"operator:{operator.username}",
         action="blackbox_discovery", decision="allow",

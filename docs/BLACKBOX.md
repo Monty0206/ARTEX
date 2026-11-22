@@ -23,6 +23,33 @@ gate-guarded `LiveHttpBackend`, so discovery inherits all existing controls.
 | Application intelligence graph | `graph` | nodes/edges with provenance |
 | Access-control prioritisation | `engine._prioritize` | flags user/admin/tenant/file/param/sensitive endpoints that **warrant** testing |
 
+## Authenticated, multi-persona discovery
+
+The operator supplies **authorized test identities** as personas, each with a
+credential **reference** (an env-var name), never a secret in the request or
+report. An anonymous persona is always included.
+
+- `personas.py` resolves each token from its env var at request time; tokens are
+  only sent to in-scope hosts through `LiveHttpBackend` and are redacted from
+  evidence.
+- `multi.discover_personas` runs discovery **per persona with its own client**, so
+  sessions and evidence are **isolated** (each client only ever sends its own
+  token; no cross-persona bleed — tested).
+- **Before/after authentication**: the report lists endpoints reachable
+  anonymously vs only after authentication.
+- `compare.compare_personas` compares the same endpoint across personas and emits
+  **potential** access-control signals — missing authentication, **BFLA** (a
+  non-admin persona reaching an admin endpoint that a lower-privilege persona is
+  denied), **BOLA/IDOR** (object-scoped endpoints needing id-based validation),
+  and **excessive data exposure**. A correctly-protected endpoint raises **no**
+  signal. Every signal is `classification: "potential"` with
+  `provenance: "runtime_observation"` and an explicit "requires Phase 6
+  operator-approved validation" note — **nothing is confirmed here**.
+
+Confirmation is performed **only** through the existing Phase 6 operator-approved
+validation workflow (`verify_finding` / `ControlledWriteService`); black-box
+discovery never invokes it automatically and never writes.
+
 ## Provenance (never overstated)
 
 Every node/endpoint carries a provenance level:
@@ -65,3 +92,24 @@ and clearly separating `real_target` from `fixture` findings.
 - **No external target has been contacted.** All results here are from local
   test servers and labelled `origin='fixture'`. A real-target run requires the
   operator to configure scope + credentials and approve it.
+
+## Real-world readiness statement
+
+**Verified (local servers only):** unauthenticated discovery, authenticated
+multi-persona discovery, per-persona session isolation, before/after-auth
+comparison, cross-persona potential-signal generation (BFLA/missing-auth/
+excessive-exposure/BOLA-flagging), scope enforcement with zero network calls on
+denial, evidence provenance + token redaction, and the operator-gated API.
+
+**NOT verified:** nothing has been run against a real external application. No
+real-world vulnerability has been found or confirmed. Confirmation of any
+potential signal requires the Phase 6 operator-approved runtime validation with
+authorized test resources.
+
+**To run a first authorized real assessment**, the operator: (1) creates an
+assessment whose scope contains the target host; (2) authorizes it; (3) sets the
+persona credential env vars on the server; (4) calls `POST
+/assessments/{id}/blackbox` with `origin="real_target"`, `base_url`, and
+`personas`. Every request is then scope-checked and SSRF/TLS/redirect/limit
+protected by `LiveHttpBackend`. Results carry `origin="real_target"`; potential
+signals still require Phase 6 confirmation.
