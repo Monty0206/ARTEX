@@ -23,6 +23,36 @@ gate-guarded `LiveHttpBackend`, so discovery inherits all existing controls.
 | Application intelligence graph | `graph` | nodes/edges with provenance |
 | Access-control prioritisation | `engine._prioritize` | flags user/admin/tenant/file/param/sensitive endpoints that **warrant** testing |
 
+## Single-URL autonomous discovery (cross-host)
+
+**One public starting URL is sufficient.** From it ARTEX crawls the in-scope
+surface and **inventories every referenced host** (same- and cross-host), then
+classifies each one's relationship and category **without being told the
+application, API, service, bundle or auth URLs** — those are discovery outputs.
+
+- **Relationship**: `same_host`, `subdomain`, `parent_domain`, `sibling_subdomain`
+  (same registrable domain — multi-part public suffixes like `co.za` handled), or
+  `third_party`.
+- **Category** (third parties): `cdn`, `analytics`, `auth`, `api`, `fonts`,
+  `payments`, `maps`, `social`, `unknown`.
+- **Scope-gated contact (critical):** one starting URL is **not** permission to
+  test every discovered host. The authorization gate decides what may be fetched.
+  In-scope related hosts are crawled; **out-of-scope hosts are reported as
+  discovered-but-NOT-contacted** with `requires_authorization: true` and are never
+  queued or requested (the gate also refuses them before any network call).
+- **Confirmed vs inferred:** a host ARTEX actually reached is `confirmed`
+  (directly_observed); a host only *referenced* (out of scope) is `inferred`.
+- The report's `discovered_hosts` + `hosts_requiring_authorization` list what was
+  found and what needs explicit authorization (add to the assessment scope) before
+  any request is sent.
+
+> To assess the real example target, the operator creates an assessment whose
+> scope contains `dovetail.co.za` (and any subdomains they authorize), then calls
+> the black-box API with that one URL. ARTEX then discovers related hosts and
+> reports any that fall outside the authorized scope without contacting them.
+> **ARTEX has not contacted that URL during development** (no external target is
+> contacted without explicit operator authorization).
+
 ## Authenticated, multi-persona discovery
 
 The operator supplies **authorized test identities** as personas, each with a

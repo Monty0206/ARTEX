@@ -14,9 +14,11 @@ import datetime as dt
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit
 
+from ...authorization import in_scope
 from . import extract
 from .fingerprint import fingerprint
 from .graph import DIRECTLY_OBSERVED, INFERRED, AppGraph
+from .hosts import classify_category, classify_relationship
 
 DEFAULT_DOC_PATHS = ["/openapi.json", "/swagger.json", "/v3/api-docs", "/api-docs",
                      "/swagger/v1/swagger.json", "/.well-known/openapi.json"]
@@ -46,6 +48,19 @@ class EndpointObs:
 
 
 @dataclass
+class DiscoveredHost:
+    host: str
+    relationship: str                 # same_host|subdomain|parent_domain|sibling_subdomain|third_party
+    category: str                     # cdn|analytics|auth|api|...|unknown
+    in_scope: bool | None = None      # None = scope not provided
+    contacted: bool = False           # did ARTEX actually fetch it?
+    confirmed: bool = False           # contacted AND got a response (confirmed reachable)
+    requires_authorization: bool = False  # discovered but out of scope => needs auth to contact
+    reference_count: int = 0
+    sample_urls: list[str] = field(default_factory=list)
+
+
+@dataclass
 class BlackBoxResult:
     base_url: str
     origin: str
@@ -53,6 +68,7 @@ class BlackBoxResult:
     bundles: list[str] = field(default_factory=list)
     frontend_routes: list[str] = field(default_factory=list)
     endpoints: list[EndpointObs] = field(default_factory=list)
+    discovered_hosts: list[DiscoveredHost] = field(default_factory=list)
     openapi: dict | None = None
     graphql: dict | None = None
     fingerprint: dict = field(default_factory=dict)
@@ -66,14 +82,35 @@ class BlackBoxDiscoveryEngine:
     name = "blackbox_discovery"
 
     def run(self, client, base_url: str, *, origin: str = "fixture",
-            max_pages: int = 25, doc_paths=None) -> BlackBoxResult:
+            max_pages: int = 25, doc_paths=None, scope=None) -> BlackBoxResult:
         res = BlackBoxResult(base_url=base_url, origin=origin)
         g = AppGraph()
         parts = urlsplit(base_url)
         root = f"{parts.scheme}://{parts.netloc}"
+        start_host = parts.hostname or ""
         endpoints: dict[str, EndpointObs] = {}
+        host_refs: dict[str, dict] = {}
 
-        # --- 1. crawl same-host pages (BFS) ---
+        def is_in_scope(u: str) -> bool:
+            # With a scope, the gate's own matcher decides; without one, fall back
+            # to same-host only (backward compatible) — never widen silently.
+            if scope is not None:
+                return in_scope(u, scope) is not None
+            return extract.same_host(u, base_url)
+
+        def record_host(u: str):
+            h = urlsplit(u).hostname
+            if not h:
+                return
+            rec = host_refs.get(h)
+            if rec is None:
+                rec = {"relationship": classify_relationship(h, start_host),
+                       "category": classify_category(h), "urls": set()}
+                host_refs[h] = rec
+            if len(rec["urls"]) < 8:
+                rec["urls"].add(u.split("?")[0])
+
+        # --- 1. crawl in-scope pages (BFS), inventory ALL referenced hosts ---
         seen, queue = set(), [base_url]
         first_page_ex = None
         while queue and len(res.pages) < max_pages:
@@ -91,11 +128,16 @@ class BlackBoxDiscoveryEngine:
             res.pages.append(url)
             g.node(f"page:{url}", "page", url, DIRECTLY_OBSERVED, status=ex.status)
             if "html" in ctype and ex.text:
+                # inventory every referenced host (same- and cross-host)
+                for ref in extract.extract_references(ex.text, url):
+                    record_host(ref)
                 for link in extract.extract_links(ex.text, url):
-                    if extract.same_host(link, base_url) and link not in seen:
-                        queue.append(link)
+                    record_host(link)
+                    if is_in_scope(link) and link not in seen:
+                        queue.append(link)      # out-of-scope links are inventoried, not queued
                 for s in extract.extract_script_urls(ex.text, url):
-                    if s not in res.bundles and extract.same_host(s, base_url):
+                    record_host(s)
+                    if s not in res.bundles and is_in_scope(s):
                         res.bundles.append(s)
                         g.node(f"bundle:{s}", "bundle", s, INFERRED)
                         g.edge(f"page:{url}", f"bundle:{s}", "references", DIRECTLY_OBSERVED)
@@ -112,6 +154,8 @@ class BlackBoxDiscoveryEngine:
             if ex.refused or not ex.text:
                 continue
             g.node(f"bundle:{b}", "bundle", b, DIRECTLY_OBSERVED, bytes=len(ex.text))
+            for ref in extract.extract_references(ex.text, b):
+                record_host(ref)                     # cross-host API/service references in JS
             for cand in extract.extract_api_candidates(ex.text):
                 eo = self._cand(endpoints, cand["path"], f"js:{b.rsplit('/', 1)[-1]}")
                 if cand["method"] not in eo.methods:
@@ -192,7 +236,33 @@ class BlackBoxDiscoveryEngine:
         res.endpoints = sorted(endpoints.values(),
                                key=lambda e: (not e.warrants_testing, e.path))
 
+        # --- discovered-host inventory (classified; out-of-scope not contacted) ---
+        contacted_hosts = {urlsplit(ex.url).hostname for ex in client.exchanges
+                           if not ex.refused and ex.status is not None}
+        for h, rec in sorted(host_refs.items()):
+            if scope is None:
+                insc_val = None
+            else:
+                insc_val = bool(in_scope(f"{parts.scheme}://{h}/", scope) is not None)
+            contacted = h in contacted_hosts
+            dh = DiscoveredHost(
+                host=h, relationship=rec["relationship"], category=rec["category"],
+                in_scope=insc_val, contacted=contacted, confirmed=contacted,
+                requires_authorization=(insc_val is False),
+                reference_count=len(rec["urls"]), sample_urls=sorted(rec["urls"])[:5])
+            res.discovered_hosts.append(dh)
+            prov = DIRECTLY_OBSERVED if contacted else INFERRED
+            g.node(f"host:{h}", "host", h, prov, relationship=dh.relationship,
+                   category=dh.category, in_scope=insc_val,
+                   requires_authorization=dh.requires_authorization)
+
         res.graph = g.to_dict()
+        oos = [d for d in res.discovered_hosts if d.requires_authorization]
+        if oos:
+            res.notes.append(
+                f"{len(oos)} related host(s) were DISCOVERED but are OUT OF SCOPE and were "
+                f"NOT contacted: {[d.host for d in oos]}. They require explicit operator "
+                f"authorization (add to assessment scope) before any request is sent.")
         res.notes.append("No endpoint is labelled vulnerable; items marked "
                          "warrants_testing require operator-approved authorization validation.")
         return res

@@ -25,12 +25,14 @@ class MultiPersonaResult:
 
 
 def discover_personas(backend, base_url: str, personas, *, origin: str = "fixture",
-                      max_pages: int = 25, max_fetches: int = 300) -> MultiPersonaResult:
+                      max_pages: int = 25, max_fetches: int = 300,
+                      scope=None) -> MultiPersonaResult:
     engine = BlackBoxDiscoveryEngine()
+    scope = scope if scope is not None else getattr(backend, "scope", None)
     per: dict = {}
     for p in personas:
         client = BlackBoxClient(backend, token=p.token, max_fetches=max_fetches)
-        res = engine.run(client, base_url, origin=origin, max_pages=max_pages)
+        res = engine.run(client, base_url, origin=origin, max_pages=max_pages, scope=scope)
         per[p.name] = {"authenticated": p.authenticated, "role": p.role,
                        "result": res, "client": client}
     comparison = compare_personas(per)
@@ -93,6 +95,14 @@ def build_multi_report(mpr: MultiPersonaResult) -> dict:
             if e.auth_observed == "protected":
                 protected.add(e.path)
 
+    # Discovered-host inventory (persona-independent; use the anonymous crawl).
+    dh = anon_entry["result"].discovered_hosts if anon_entry else []
+    discovered_hosts = [
+        {"host": d.host, "relationship": d.relationship, "category": d.category,
+         "in_scope": d.in_scope, "contacted": d.contacted, "confirmed": d.confirmed,
+         "requires_authorization": d.requires_authorization,
+         "reference_count": d.reference_count, "sample_urls": d.sample_urls} for d in dh]
+
     ineffective = [n for n, p in personas.items() if p["credential_status"] == "ineffective"]
     warnings = []
     if ineffective:
@@ -108,6 +118,9 @@ def build_multi_report(mpr: MultiPersonaResult) -> dict:
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "personas": personas,
         "credential_warnings": warnings,
+        "discovered_hosts": discovered_hosts,
+        "hosts_requiring_authorization": [d["host"] for d in discovered_hosts
+                                          if d["requires_authorization"]],
         "before_after_authentication": mpr.comparison.get("before_after", {}),
         "endpoint_comparison": mpr.comparison.get("endpoints", []),
         "potential_access_control_signals": {   # kept for compatibility

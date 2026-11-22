@@ -36,6 +36,20 @@ def extract_script_urls(html: str, base: str) -> list[str]:
     return _dedupe(urljoin(base, m.group(1)) for m in _SCRIPT_SRC.finditer(html or ""))
 
 
+_ABS_URL = re.compile(r"""https?://[A-Za-z0-9.\-]+(?::\d+)?[/\w\-.~:?#\[\]@!$&'()*+,;=%]*""")
+
+
+def extract_references(text: str, base: str) -> list[str]:
+    """All absolute http(s) URL references in HTML or JS (same- and cross-host),
+    plus resolved href/src links. Used to inventory discovered hosts."""
+    out = list(_ABS_URL.findall(text or ""))
+    for m in _HREF_SRC.finditer(text or ""):
+        u = urljoin(base, m.group(1))
+        if u.startswith(("http://", "https://")):
+            out.append(u)
+    return _dedupe(out)
+
+
 def extract_forms(html: str, base: str) -> list[dict]:
     forms = []
     for m in _FORM.finditer(html or ""):

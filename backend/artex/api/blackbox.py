@@ -95,7 +95,8 @@ def blackbox_discover(assessment_id: str, payload: BlackBoxIn,
 
     client = BlackBoxClient(backend, max_fetches=payload.max_fetches)
     result = BlackBoxDiscoveryEngine().run(
-        client, payload.base_url, origin=payload.origin, max_pages=payload.max_pages)
+        client, payload.base_url, origin=payload.origin, max_pages=payload.max_pages,
+        scope=scope)
     session.add(AuditEvent(
         assessment_id=a.id, actor=f"operator:{operator.username}",
         action="blackbox_discovery", decision="allow",

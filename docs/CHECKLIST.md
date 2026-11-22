@@ -127,6 +127,12 @@ Legend: ✅ done · 🟡 scaffolded (interface + partial impl) · ⬜ not starte
 - ✅ 15 tests (extractors, end-to-end discovery, scope-zero-call, crawler scope, report provenance,
   operator API, out-of-scope rejection; + authenticated/persona: diff-vs-anon, before/after, potential-
   only signals, session isolation, token redaction, multi-report, scope preserved, API)
+- ✅ **Single-URL cross-host discovery**: from one starting URL, inventory + classify every referenced
+  host (relationship incl. co.za multi-part suffix; category cdn/auth/api/analytics/...); in-scope hosts
+  crawled, **out-of-scope hosts discovered-but-NOT-contacted** (`requires_authorization`), gate enforced;
+  confirmed vs inferred relationships; `discovered_hosts`/`hosts_requiring_authorization` in reports;
+  +6 tests (classification, cross-host classify, out-of-scope-never-contacted, report, confirmed-vs-
+  inferred, one-URL-sufficiency)
 - ✅ Readiness review: cookie/session isolation (no cookie jar → no bleed; bearer-only noted as limit),
   cross-host redirect token drop, `refused_reason` redaction, **credential_status** (effective/
   ineffective/no_credentials — distinguishes expired creds from anonymous), per-signal exact

@@ -35,6 +35,12 @@ def build_report(result: BlackBoxResult) -> dict:
             "technologies": result.fingerprint.get("technologies", []),
             "graph_provenance": result.graph.get("provenance_counts", {}),
             "refused_destinations": len(result.refused),
+            "related_hosts_discovered": len(result.discovered_hosts),
+            "related_hosts_contacted": sum(1 for d in result.discovered_hosts if d.contacted),
+            "related_hosts_requiring_authorization": sum(
+                1 for d in result.discovered_hosts if d.requires_authorization),
+            "third_party_hosts": sum(1 for d in result.discovered_hosts
+                                     if d.relationship == "third_party"),
         },
         "what_arttex_discovered": {
             "pages": result.pages,
@@ -45,6 +51,16 @@ def build_report(result: BlackBoxResult) -> dict:
             "authentication_observed": result.auth_flow,
             "fingerprint": result.fingerprint,
         },
+        "discovered_hosts": [
+            {"host": d.host, "relationship": d.relationship, "category": d.category,
+             "in_scope": d.in_scope, "contacted": d.contacted, "confirmed": d.confirmed,
+             "requires_authorization": d.requires_authorization,
+             "reference_count": d.reference_count, "sample_urls": d.sample_urls}
+            for d in result.discovered_hosts
+        ],
+        "hosts_requiring_authorization": [
+            d.host for d in result.discovered_hosts if d.requires_authorization
+        ],
         "endpoints": [
             {"path": e.path, "methods": e.methods, "status": e.status,
              "auth_observed": e.auth_observed, "provenance": e.provenance,
