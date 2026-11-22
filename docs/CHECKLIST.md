@@ -81,9 +81,12 @@ Legend: ✅ done · 🟡 scaffolded (interface + partial impl) · ⬜ not starte
   with credential dropping on cross-host; timeout/size/connection limits; env-ref credentials; writes
   still via Phase 5. Rejections make **zero** network calls. No external calls in tests.
 - ✅ Evidence records actual destination, method, redirect history, pinned IP, authorization decision.
-- ✅ 42 tests (static file:line, exposure paths, personas, redaction, taxonomy, correlation/mismatch,
-  before/after via verify_finding, SSRF review: redirects/rebinding/ports/schemes/methods/cred-drop/
-  limits/evidence/zero-call, report + API) — all **158 tests pass**
+- ✅ **HTTPS resolver pinning**: connect to validated IP, preserve SNI + full cert/hostname
+  verification (verification never disabled), no second DNS resolution, per-hop re-validation, no
+  stale pooled connections — proven against a local HTTPS server (SNI capture, right/wrong hostname).
+- ✅ 48 tests (static file:line, exposure paths, personas, redaction, taxonomy, correlation/mismatch,
+  before/after, SSRF review, HTTPS pinning: peer-IP/SNI/cert-success+fail/rebinding/redirect/zero-call,
+  report + API) — all **164 tests pass**
 - ⬜ More framework analyzers (Express/Django/Spring); automated source-patch generation; Next.js UI;
   live run against an actual external target (requires separate approval + configuration)
 

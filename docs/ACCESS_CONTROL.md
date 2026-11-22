@@ -133,12 +133,21 @@ network calls):
    connection, so a name cannot be rebound to an internal address between check
    and connect.
 
-**Redirects** are followed manually and bounded by `max_redirects`; each hop is
-re-validated the same way, and **credentials are sent only to the original host**
-(dropped on any cross-host redirect). **Limits**: per-request `timeout`, a
-`max_bytes` response cap (streamed, enforced), bounded redirects, and capped
-connections. The default transport sets `trust_env=False` so it connects
-directly to the pinned IP.
+**HTTPS resolver pinning.** The default transport connects to the exact validated
+IP (the connect URL's authority is the pinned IP, so no second DNS resolution
+occurs during connection establishment) while preserving the original hostname
+for TLS via the `sni_hostname` request extension (httpcore maps it to
+`server_hostname`). This gives correct **SNI** and full **certificate chain +
+hostname verification against the original hostname**. TLS verification is
+**never disabled**. A fresh client with keep-alive disabled is used per hop, so
+no pooled connection can be reused with a stale/invalid pin.
+
+**Redirects** are followed manually and bounded by `max_redirects`; each hop
+repeats the complete resolve→validate→pin process, and **credentials are sent
+only to the original host** (dropped on any cross-host redirect). **Limits**:
+per-request `timeout`, a `max_bytes` response cap (streamed, enforced), bounded
+redirects, and capped connections. The default transport sets `trust_env=False`
+so it connects directly to the pinned IP.
 
 **Evidence fidelity**: `last_meta` records the actual destination (final URL),
 method, redirect history (per-hop URL, pinned IP, status, `creds_sent`,
@@ -164,12 +173,11 @@ guards — it does **not** change the authorization model or add permissions.
   injected resolver/transport + a local synthetic server); running it against an
   actual external target requires separate approval + configuration (personas,
   credentials, scope) and is out of scope for the test suite.
-- **HTTPS IP-pinning caveat:** IP pinning is done by connecting to the validated
-  address with the hostname in the `Host` header. For plain HTTP (and the local
-  test server) this fully pins the connection. For HTTPS, pinning to the IP can
-  conflict with TLS hostname verification; a production HTTPS deployment should
-  use a resolver-pinning transport (map host→validated IP while preserving SNI).
-  The SSRF **validation** (resolve + block private/reserved) is enforced for all
-  schemes regardless; only the pin mechanism differs.
+- **HTTPS resolver pinning is implemented** (connect to the validated IP,
+  preserve SNI + full cert/hostname verification, no second DNS resolution,
+  per-hop re-validation, no stale pooled connections). It is proven against a
+  local synthetic HTTPS server with a self-signed test cert (SNI capture, correct
+  vs incorrect hostname, rebinding/redirect blocks). Running against an actual
+  external HTTPS target still requires separate approval + configuration.
 - "Generate the fix" currently produces precise remediation guidance + a
   **valid** regression-test scaffold, not an automated source patch.

@@ -222,9 +222,11 @@ class LiveHttpBackend:
     def __init__(self, auth: AuthorizationRecord | None, scope: list[ScopeEntry],
                  *, transport=None, resolver=None, allow_http: bool = False,
                  allowed_ports=None, max_redirects: int = 5,
-                 max_bytes: int = 1_000_000, timeout: float = 15.0, now=None):
+                 max_bytes: int = 1_000_000, timeout: float = 15.0,
+                 verify=True, now=None):
         self.auth = auth
         self.scope = scope
+        self._verify = verify          # CA bundle path / bool / SSLContext; NEVER False in prod
         self._transport = transport or self._httpx_transport
         # A placeholder public resolver keeps injected-transport tests hermetic
         # (no DNS). A real resolver is used only with the default live transport.
@@ -320,23 +322,36 @@ class LiveHttpBackend:
     # ---- default live transport (pins the validated IP, enforces limits) ---
 
     def _httpx_transport(self, method, url, headers):
+        """Resolver-pinning transport: connect to the exact validated IP while
+        preserving the original hostname for TLS SNI and certificate (chain +
+        hostname) verification. Because the connect URL uses a literal IP, no
+        second DNS resolution happens during connection establishment. A fresh
+        client with keep-alive disabled is used per hop, so no pooled connection
+        can be reused with a stale pin. TLS verification is NEVER disabled.
+        """
         import httpx  # imported lazily; only used against a real authorized target
+        from urllib.parse import urlunsplit
 
         parts = urlsplit(url)
         host = parts.hostname
-        pinned = self._pending_pin
-        # Pin DNS to the validated IP so the connection cannot be rebound.
-        transport = httpx.HTTPTransport(local_address=None)
+        port = parts.port
+        pinned = self._pending_pin or host
+
+        # Build a connect URL whose authority is the PINNED IP (bracket IPv6).
+        pin_host = f"[{pinned}]" if (":" in pinned and not pinned.startswith("[")) else pinned
+        netloc = f"{pin_host}:{port}" if port else pin_host
+        connect_url = urlunsplit((parts.scheme, netloc, parts.path or "/", parts.query, ""))
+
         limits = httpx.Limits(max_connections=5, max_keepalive_connections=0)
-        send_headers = dict(headers)
-        if pinned and host:
-            send_headers.setdefault("Host", host)
-            connect_url = url.replace(f"//{host}", f"//{pinned}", 1)
-        else:
-            connect_url = url
+        send_headers = {**headers, "Host": host} if host else dict(headers)
         with httpx.Client(timeout=self.timeout, follow_redirects=False,
-                          limits=limits, verify=True, trust_env=False) as c:
-            with c.stream(method, connect_url, headers=send_headers) as r:
+                          limits=limits, verify=self._verify, trust_env=False) as c:
+            req = c.build_request(method, connect_url, headers=send_headers)
+            # Preserve SNI + cert hostname verification against the ORIGINAL host.
+            if parts.scheme == "https" and host:
+                req.extensions = {**req.extensions, "sni_hostname": host}
+            r = c.send(req, stream=True)
+            try:
                 chunks, total = [], 0
                 for chunk in r.iter_bytes():
                     total += len(chunk)
@@ -344,17 +359,19 @@ class LiveHttpBackend:
                         raise BlockedDestination(
                             f"response exceeded max_bytes ({self.max_bytes})")
                     chunks.append(chunk)
-                raw = b"".join(chunks)
-                ctype = r.headers.get("content-type", "")
-                if "application/json" in ctype:
-                    import json as _json
-                    try:
-                        body = _json.loads(raw.decode(errors="ignore"))
-                    except ValueError:
-                        body = raw.decode(errors="ignore")
-                else:
+            finally:
+                r.close()
+            raw = b"".join(chunks)
+            ctype = r.headers.get("content-type", "")
+            if "application/json" in ctype:
+                import json as _json
+                try:
+                    body = _json.loads(raw.decode(errors="ignore"))
+                except ValueError:
                     body = raw.decode(errors="ignore")
-                return r.status_code, dict(r.headers), body
+            else:
+                body = raw.decode(errors="ignore")
+            return r.status_code, dict(r.headers), body
 
 
 class HttpWriteExecutor:
